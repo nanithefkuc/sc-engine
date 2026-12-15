@@ -248,35 +248,552 @@ pub(crate) fn hard_parity_min_i32(llrs: &[i32], hard_out: &mut [u8]) -> HardPari
     }
 }
 
+/// Finite-only widened `i32` `g` step with `bits == 0` everywhere: `dst[i] = b[i] + a[i]`.
+#[inline]
+pub(crate) fn g_zero_i32_finite(a: &[i32], b: &[i32], dst: &mut [i32]) {
+    debug_assert_eq!(a.len(), b.len());
+    debug_assert_eq!(a.len(), dst.len());
+    for ((&av, &bv), d) in a.iter().zip(b).zip(dst.iter_mut()) {
+        debug_assert!(av.abs() <= I32_FINITE_MAX && bv.abs() <= I32_FINITE_MAX);
+        *d = bv + av;
+    }
+}
+
+/// Finite-only unclipped `f32` `g` step with `bits == 0` everywhere and `-0.0 -> +0.0` normalization.
+#[inline]
+pub(crate) fn g_zero_f32_finite(a: &[f32], b: &[f32], dst: &mut [f32]) {
+    debug_assert_eq!(a.len(), b.len());
+    debug_assert_eq!(a.len(), dst.len());
+    for ((&av, &bv), d) in a.iter().zip(b).zip(dst.iter_mut()) {
+        debug_assert!(av.is_finite() && bv.is_finite());
+        let norm = (bv + av) + 0.0;
+        *d = if norm.is_infinite() {
+            norm.signum() * f32::MAX
+        } else {
+            norm
+        };
+    }
+}
+
+/// Fused all-zero left Rate-0 penalty on `f_min_sum(a, b)` and `g_zero(a, b)` for finite `i32` LLRs.
+#[inline]
+#[must_use]
+pub(crate) fn rate0_zero_f_cost_and_g_zero_i32(a: &[i32], b: &[i32], g_dst: &mut [i32]) -> u64 {
+    debug_assert_eq!(a.len(), b.len());
+    debug_assert_eq!(a.len(), g_dst.len());
+    let mut sum = 0u64;
+    for ((&av, &bv), gd) in a.iter().zip(b).zip(g_dst.iter_mut()) {
+        debug_assert!(av.abs() <= I32_FINITE_MAX && bv.abs() <= I32_FINITE_MAX);
+        let sa = av >> 31;
+        let sb = bv >> 31;
+        let abs_a = (av ^ sa).wrapping_sub(sa);
+        let abs_b = (bv ^ sb).wrapping_sub(sb);
+        let m = abs_a.min(abs_b);
+        let term = m & (sa ^ sb);
+        sum += u64::from(term.cast_unsigned());
+        *gd = bv + av;
+    }
+    sum
+}
+
+/// Fused all-zero left Rate-0 penalty on `f_min_sum(a, b)` and `g_zero(a, b)` for finite `f32` LLRs.
+#[inline]
+#[must_use]
+pub(crate) fn rate0_zero_f_cost_and_g_zero_f32_acc(
+    a: &[f32],
+    b: &[f32],
+    g_dst: &mut [f32],
+    mut sum: f64,
+) -> f64 {
+    debug_assert_eq!(a.len(), b.len());
+    debug_assert_eq!(a.len(), g_dst.len());
+    for ((&av, &bv), gd) in a.iter().zip(b).zip(g_dst.iter_mut()) {
+        debug_assert!(av.is_finite() && bv.is_finite());
+        let abits = av.to_bits();
+        let bbits = bv.to_bits();
+        let abs_a = f32::from_bits(abits & 0x7fff_ffff);
+        let abs_b = f32::from_bits(bbits & 0x7fff_ffff);
+        let m = abs_a.min(abs_b);
+        let diff_sign = if ((abits ^ bbits) & 0x8000_0000) != 0 {
+            u32::MAX
+        } else {
+            0
+        };
+        let term = f32::from_bits(m.to_bits() & diff_sign);
+        sum += f64::from(term);
+        let norm = (bv + av) + 0.0;
+        *gd = if norm.is_infinite() {
+            norm.signum() * f32::MAX
+        } else {
+            norm
+        };
+    }
+    sum
+}
+
+/// Fused all-zero left Rate-0 penalty on `f_min_sum(a, b)` and `g_zero(a, b)` for finite `f32` LLRs.
+#[inline]
+#[must_use]
+pub(crate) fn rate0_zero_f_cost_and_g_zero_f32(a: &[f32], b: &[f32], g_dst: &mut [f32]) -> f64 {
+    rate0_zero_f_cost_and_g_zero_f32_acc(a, b, g_dst, 0.0)
+}
+
+/// Ordered `f64` Rate-0 cost for finite `f32` LLRs continuing from `sum` (`K4` strict ascending fold).
+#[inline]
+#[must_use]
+pub(crate) fn rate0_cost_f32_finite_acc(llrs: &[f32], beta: &[u8], mut sum: f64) -> f64 {
+    debug_assert_eq!(llrs.len(), beta.len());
+    for (&v, &b) in llrs.iter().zip(beta) {
+        let disagree = u8::from(v < 0.0) ^ (b & 1);
+        let mask = if disagree != 0 { 0x7fff_ffffu32 } else { 0u32 };
+        sum += f64::from(f32::from_bits(v.to_bits() & mask));
+    }
+    sum
+}
+
 /// Ordered `f64` Rate-0 cost for finite `f32` LLRs (`K4` strict ascending fold).
 #[inline]
 #[must_use]
 pub(crate) fn rate0_cost_f32_finite(llrs: &[f32], beta: &[u8]) -> f64 {
-    debug_assert_eq!(llrs.len(), beta.len());
-    let mut sum = 0.0f64;
-    for (&v, &b) in llrs.iter().zip(beta) {
-        let hard = u8::from(v < 0.0);
-        if hard != (b & 1) {
-            sum += f64::from(v.abs());
+    rate0_cost_f32_finite_acc(llrs, beta, 0.0)
+}
+
+/// Ordered `f64` dual Repetition costs for finite `f32` LLRs continuing from `(c0, c1)` (`K4`).
+#[inline]
+#[must_use]
+pub(crate) fn rep_costs_f32_finite_acc(
+    llrs: &[f32],
+    beta0: &[u8],
+    mut c0: f64,
+    mut c1: f64,
+) -> (f64, f64) {
+    debug_assert_eq!(llrs.len(), beta0.len());
+    for (&v, &b) in llrs.iter().zip(beta0) {
+        let abs_bits = v.to_bits() & 0x7fff_ffff;
+        let disagree = u8::from(v < 0.0) ^ (b & 1);
+        let m0 = if disagree != 0 { abs_bits } else { 0u32 };
+        let m1 = abs_bits ^ m0;
+        c0 += f64::from(f32::from_bits(m0));
+        c1 += f64::from(f32::from_bits(m1));
+    }
+    (c0, c1)
+}
+
+/// Finite-only `f32` `Rep` (`beta0 == 0`) `g` step for bit `0` (`bv + av`) or `1` (`bv - av`).
+#[inline]
+pub(crate) fn g_rep_zero_f32_finite(a: &[f32], b: &[f32], bit: u8, dst: &mut [f32]) {
+    if (bit & 1) == 0 {
+        g_zero_f32_finite(a, b, dst);
+        return;
+    }
+    debug_assert_eq!(a.len(), b.len());
+    debug_assert_eq!(a.len(), dst.len());
+    for ((&av, &bv), d) in a.iter().zip(b).zip(dst.iter_mut()) {
+        debug_assert!(av.is_finite() && bv.is_finite());
+        let norm = (bv - av) + 0.0;
+        *d = if norm.is_infinite() {
+            norm.signum() * f32::MAX
+        } else {
+            norm
+        };
+    }
+}
+
+/// Finite-only `i32` `Rep` (`beta0 == 0`) `g` step for bit `0` (`bv + av`) or `1` (`bv - av`).
+#[inline]
+pub(crate) fn g_rep_zero_i32_finite(a: &[i32], b: &[i32], bit: u8, dst: &mut [i32]) {
+    if (bit & 1) == 0 {
+        g_zero_i32_finite(a, b, dst);
+        return;
+    }
+    debug_assert_eq!(a.len(), b.len());
+    debug_assert_eq!(a.len(), dst.len());
+    for ((&av, &bv), d) in a.iter().zip(b).zip(dst.iter_mut()) {
+        debug_assert!(av.abs() <= I32_FINITE_MAX && bv.abs() <= I32_FINITE_MAX);
+        *d = bv - av;
+    }
+}
+
+/// Ordered `f64` dual Repetition costs for `beta0 == 0` continuing from `(c0, c1)` (`K4`).
+#[inline]
+#[must_use]
+pub(crate) fn rep_costs_f32_zero_beta0_acc(llrs: &[f32], mut c0: f64, mut c1: f64) -> (f64, f64) {
+    for &v in llrs {
+        let abs_v = f64::from(f32::from_bits(v.to_bits() & 0x7fff_ffff));
+        if v < 0.0 {
+            c0 += abs_v;
+        } else {
+            c1 += abs_v;
         }
     }
-    sum
+    (c0, c1)
+}
+
+/// Exact widened dual Repetition costs for `beta0 == 0` over finite `i32` LLRs.
+#[inline]
+#[must_use]
+pub(crate) fn rep_costs_i32_zero_beta0(llrs: &[i32]) -> (u64, u64) {
+    let mut c0 = 0u64;
+    let mut c1 = 0u64;
+    for &v in llrs {
+        let sa = v >> 31;
+        let abs_v = u64::from(((v ^ sa).wrapping_sub(sa)) as u32);
+        if v < 0 {
+            c0 += abs_v;
+        } else {
+            c1 += abs_v;
+        }
+    }
+    (c0, c1)
+}
+
+#[inline]
+pub(super) fn insert_top_u64(top: &mut [u64], item: u64) {
+    let mut pos = top.len() - 1;
+    while pos > 0 && top[pos - 1] > item {
+        top[pos] = top[pos - 1];
+        pos -= 1;
+    }
+    top[pos] = item;
+}
+
+#[inline]
+pub(super) fn extract_top_f32_scalar_tail(
+    llrs: &[f32],
+    hard_out: &mut [u8],
+    base: usize,
+    r: usize,
+    top: &mut [u64; 5],
+    max_key: &mut u32,
+    parity_bits: &mut u32,
+) {
+    for (rel, (&v, h)) in llrs.iter().zip(hard_out.iter_mut()).enumerate() {
+        let bit = u8::from(v < 0.0);
+        *h = bit;
+        *parity_bits ^= u32::from(bit);
+        let key = v.to_bits() & 0x7fff_ffff;
+        if key < *max_key {
+            let item = (u64::from(key) << 32) | ((base + rel) as u64);
+            insert_top_u64(&mut top[..r], item);
+            *max_key = (top[r - 1] >> 32) as u32;
+        }
+    }
+}
+
+#[inline]
+pub(super) fn extract_top_i32_scalar_tail(
+    llrs: &[i32],
+    hard_out: &mut [u8],
+    base: usize,
+    r: usize,
+    top: &mut [u64; 5],
+    max_key: &mut u32,
+    parity_bits: &mut u32,
+) {
+    for (rel, (&v, h)) in llrs.iter().zip(hard_out.iter_mut()).enumerate() {
+        let bit = u8::from(v < 0);
+        *h = bit;
+        *parity_bits ^= u32::from(bit);
+        let key = v.unsigned_abs();
+        if key < *max_key {
+            let item = (u64::from(key) << 32) | ((base + rel) as u64);
+            insert_top_u64(&mut top[..r], item);
+            *max_key = (top[r - 1] >> 32) as u32;
+        }
+    }
+}
+
+#[inline]
+pub(crate) fn f_min_sum_f32_batch(
+    src_stage: &[f32],
+    dst_stage: &mut [f32],
+    src_offs: &[usize],
+    dst_offs: &[usize],
+    len: usize,
+) {
+    let parent_len = len * 2;
+    for (&so, &doff) in src_offs.iter().zip(dst_offs) {
+        let src = &src_stage[so..so + parent_len];
+        let (a, b) = src.split_at(len);
+        f_min_sum_f32(a, b, &mut dst_stage[doff..doff + len]);
+    }
+}
+
+#[inline]
+pub(crate) fn f_min_sum_i32_batch(
+    src_stage: &[i32],
+    dst_stage: &mut [i32],
+    src_offs: &[usize],
+    dst_offs: &[usize],
+    len: usize,
+) {
+    let parent_len = len * 2;
+    for (&so, &doff) in src_offs.iter().zip(dst_offs) {
+        let src = &src_stage[so..so + parent_len];
+        let (a, b) = src.split_at(len);
+        f_min_sum_i32(a, b, &mut dst_stage[doff..doff + len]);
+    }
+}
+
+#[inline]
+pub(crate) fn g_f32_finite_batch(
+    src_stage: &[f32],
+    beta_stage: &[u8],
+    dst_stage: &mut [f32],
+    src_offs: &[usize],
+    beta_offs: &[usize],
+    dst_offs: &[usize],
+    len: usize,
+) {
+    let parent_len = len * 2;
+    for ((&so, &bo), &doff) in src_offs.iter().zip(beta_offs).zip(dst_offs) {
+        let src = &src_stage[so..so + parent_len];
+        let (a, b) = src.split_at(len);
+        let bits = &beta_stage[bo..bo + len];
+        g_f32_finite(a, b, bits, &mut dst_stage[doff..doff + len]);
+    }
+}
+
+#[inline]
+pub(crate) fn g_i32_finite_batch(
+    src_stage: &[i32],
+    beta_stage: &[u8],
+    dst_stage: &mut [i32],
+    src_offs: &[usize],
+    beta_offs: &[usize],
+    dst_offs: &[usize],
+    len: usize,
+) {
+    let parent_len = len * 2;
+    for ((&so, &bo), &doff) in src_offs.iter().zip(beta_offs).zip(dst_offs) {
+        let src = &src_stage[so..so + parent_len];
+        let (a, b) = src.split_at(len);
+        let bits = &beta_stage[bo..bo + len];
+        g_i32_finite(a, b, bits, &mut dst_stage[doff..doff + len]);
+    }
+}
+
+#[inline]
+pub(crate) fn g_zero_f32_finite_batch(
+    src_stage: &[f32],
+    dst_stage: &mut [f32],
+    src_offs: &[usize],
+    dst_offs: &[usize],
+    len: usize,
+) {
+    let parent_len = len * 2;
+    for (&so, &doff) in src_offs.iter().zip(dst_offs) {
+        let src = &src_stage[so..so + parent_len];
+        let (a, b) = src.split_at(len);
+        g_zero_f32_finite(a, b, &mut dst_stage[doff..doff + len]);
+    }
+}
+
+#[inline]
+pub(crate) fn g_zero_i32_finite_batch(
+    src_stage: &[i32],
+    dst_stage: &mut [i32],
+    src_offs: &[usize],
+    dst_offs: &[usize],
+    len: usize,
+) {
+    let parent_len = len * 2;
+    for (&so, &doff) in src_offs.iter().zip(dst_offs) {
+        let src = &src_stage[so..so + parent_len];
+        let (a, b) = src.split_at(len);
+        g_zero_i32_finite(a, b, &mut dst_stage[doff..doff + len]);
+    }
+}
+
+#[inline]
+pub(crate) fn g_rep_zero_f32_finite_batch(
+    src_stage: &[f32],
+    beta_stage: &[u8],
+    dst_stage: &mut [f32],
+    src_offs: &[usize],
+    beta_offs: &[usize],
+    dst_offs: &[usize],
+    len: usize,
+) {
+    let parent_len = len * 2;
+    for ((&so, &bo), &doff) in src_offs.iter().zip(beta_offs).zip(dst_offs) {
+        let src = &src_stage[so..so + parent_len];
+        let (a, b) = src.split_at(len);
+        g_rep_zero_f32_finite(a, b, beta_stage[bo], &mut dst_stage[doff..doff + len]);
+    }
+}
+
+#[inline]
+pub(crate) fn g_rep_zero_i32_finite_batch(
+    src_stage: &[i32],
+    beta_stage: &[u8],
+    dst_stage: &mut [i32],
+    src_offs: &[usize],
+    beta_offs: &[usize],
+    dst_offs: &[usize],
+    len: usize,
+) {
+    let parent_len = len * 2;
+    for ((&so, &bo), &doff) in src_offs.iter().zip(beta_offs).zip(dst_offs) {
+        let src = &src_stage[so..so + parent_len];
+        let (a, b) = src.split_at(len);
+        g_rep_zero_i32_finite(a, b, beta_stage[bo], &mut dst_stage[doff..doff + len]);
+    }
+}
+
+#[inline]
+pub(crate) fn rate0_zero_f_and_g_zero_f32_batch(
+    src_stage: &[f32],
+    dst_stage: &mut [f32],
+    src_offs: &[usize],
+    dst_offs: &[usize],
+    len: usize,
+    costs_out: &mut [f64],
+) {
+    let parent_len = len * 2;
+    for ((&so, &doff), cost) in src_offs.iter().zip(dst_offs).zip(costs_out) {
+        let src = &src_stage[so..so + parent_len];
+        let (a, b) = src.split_at(len);
+        *cost = rate0_zero_f_cost_and_g_zero_f32(a, b, &mut dst_stage[doff..doff + len]);
+    }
+}
+
+#[inline]
+pub(crate) fn rate0_zero_f_and_g_zero_i32_batch(
+    src_stage: &[i32],
+    dst_stage: &mut [i32],
+    src_offs: &[usize],
+    dst_offs: &[usize],
+    len: usize,
+    costs_out: &mut [u64],
+) {
+    let parent_len = len * 2;
+    for ((&so, &doff), cost) in src_offs.iter().zip(dst_offs).zip(costs_out) {
+        let src = &src_stage[so..so + parent_len];
+        let (a, b) = src.split_at(len);
+        *cost = rate0_zero_f_cost_and_g_zero_i32(a, b, &mut dst_stage[doff..doff + len]);
+    }
+}
+
+#[inline]
+pub(crate) fn rep_costs_f32_finite_batch(
+    src_stage: &[f32],
+    src_offs: &[usize],
+    beta0: Option<&[u8]>,
+    len: usize,
+    costs_out: &mut [(f64, f64)],
+) {
+    for (&so, dst) in src_offs.iter().zip(costs_out) {
+        let llrs = &src_stage[so..so + len];
+        *dst = match beta0 {
+            Some(b0) => rep_costs_f32_finite(llrs, b0),
+            None => rep_costs_f32_zero_beta0_acc(llrs, 0.0, 0.0),
+        };
+    }
+}
+
+#[inline]
+pub(crate) fn rep_costs_i32_finite_batch(
+    src_stage: &[i32],
+    src_offs: &[usize],
+    beta0: Option<&[u8]>,
+    len: usize,
+    costs_out: &mut [(u64, u64)],
+) {
+    for (&so, dst) in src_offs.iter().zip(costs_out) {
+        let llrs = &src_stage[so..so + len];
+        *dst = match beta0 {
+            Some(b0) => rep_costs_i32_finite(llrs, b0),
+            None => rep_costs_i32_zero_beta0(llrs),
+        };
+    }
+}
+
+#[inline]
+pub(crate) fn extract_top_f32_batch(
+    src_stage: &[f32],
+    src_offs: &[usize],
+    m: usize,
+    r: usize,
+    hard_buf: &mut [u8],
+    hard_parity_out: &mut [u8],
+    mags_out: &mut [(f64, u32)],
+) {
+    debug_assert!((1..=5).contains(&r) && r <= m);
+    for ((&so, hd), (hp, mo)) in src_offs
+        .iter()
+        .zip(hard_buf.chunks_exact_mut(m))
+        .zip(hard_parity_out.iter_mut().zip(mags_out.chunks_exact_mut(r)))
+    {
+        let mut top = [u64::MAX; 5];
+        let mut max_key = u32::MAX;
+        let mut parity_bits = 0u32;
+        extract_top_f32_scalar_tail(
+            &src_stage[so..so + m],
+            hd,
+            0,
+            r,
+            &mut top,
+            &mut max_key,
+            &mut parity_bits,
+        );
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            *hp = (parity_bits.count_ones() & 1) as u8;
+        }
+        for (dst, &packed) in mo.iter_mut().zip(&top[..r]) {
+            let key = (packed >> 32) as u32;
+            #[allow(clippy::cast_possible_truncation)]
+            let idx = packed as u32;
+            *dst = (f64::from(f32::from_bits(key)), idx);
+        }
+    }
+}
+
+#[inline]
+pub(crate) fn extract_top_i32_batch(
+    src_stage: &[i32],
+    src_offs: &[usize],
+    m: usize,
+    r: usize,
+    hard_buf: &mut [u8],
+    hard_parity_out: &mut [u8],
+    mags_out: &mut [(u64, u32)],
+) {
+    debug_assert!((1..=5).contains(&r) && r <= m);
+    for ((&so, hd), (hp, mo)) in src_offs
+        .iter()
+        .zip(hard_buf.chunks_exact_mut(m))
+        .zip(hard_parity_out.iter_mut().zip(mags_out.chunks_exact_mut(r)))
+    {
+        let mut top = [u64::MAX; 5];
+        let mut max_key = u32::MAX;
+        let mut parity_bits = 0u32;
+        extract_top_i32_scalar_tail(
+            &src_stage[so..so + m],
+            hd,
+            0,
+            r,
+            &mut top,
+            &mut max_key,
+            &mut parity_bits,
+        );
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            *hp = (parity_bits.count_ones() & 1) as u8;
+        }
+        for (dst, &packed) in mo.iter_mut().zip(&top[..r]) {
+            let key = (packed >> 32) as u32;
+            #[allow(clippy::cast_possible_truncation)]
+            let idx = packed as u32;
+            *dst = (u64::from(key), idx);
+        }
+    }
 }
 
 /// Ordered `f64` dual Repetition costs for finite `f32` LLRs (`K4` strict ascending fold).
 #[inline]
 #[must_use]
 pub(crate) fn rep_costs_f32_finite(llrs: &[f32], beta0: &[u8]) -> (f64, f64) {
-    debug_assert_eq!(llrs.len(), beta0.len());
-    let mut c0 = 0.0f64;
-    let mut c1 = 0.0f64;
-    for (&v, &b) in llrs.iter().zip(beta0) {
-        let hard = u8::from(v < 0.0);
-        if hard != (b & 1) {
-            c0 += f64::from(v.abs());
-        } else {
-            c1 += f64::from(v.abs());
-        }
-    }
-    (c0, c1)
+    rep_costs_f32_finite_acc(llrs, beta0, 0.0, 0.0)
 }

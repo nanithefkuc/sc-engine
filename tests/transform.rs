@@ -90,7 +90,7 @@ fn explicit_basis_vectors_g1_g2_g4_g8() {
 fn involution_and_linearity_across_block_lengths() {
     let mut rng = SplitMix64(0x243f_6a88_85a3_08d3);
 
-    for &n in &[1usize, 2, 4, 8, 16, 64, 256, 1024] {
+    for &n in &[1usize, 2, 4, 8, 16, 32, 64, 256, 1024] {
         // Basis vectors e_0 .. e_{n-1}
         for basis in 0..n {
             let mut buf = vec![0u8; n];

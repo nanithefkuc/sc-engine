@@ -78,18 +78,19 @@ pub(crate) struct FastScratch<P> {
     pub(crate) order: Vec<usize>,
 }
 
-/// Backing storage for `alpha`, `beta`, and chunked CoW `u` history pools.
+/// Backing storage for stack-lifetime `alpha` / `beta` pools and chunked CoW `u` history.
 #[derive(Debug)]
 pub(crate) struct LazyStorage<E> {
+    pub(crate) len: usize,
     pub(crate) list_size: usize,
     pub(crate) stages: usize,
     pub(crate) has_dynamic_pool: bool,
     pub(crate) root_alpha: Vec<E>,
     pub(crate) alpha_data: Vec<E>,
-    pub(crate) alpha_meta: BankTracker,
-    pub(crate) beta0: Vec<u8>,
-    pub(crate) beta_data: Vec<u8>,
-    pub(crate) beta_meta: BankTracker,
+    pub(crate) alpha_bank: Vec<u16>,
+    pub(crate) beta_left_data: Vec<u8>,
+    pub(crate) beta_right_data: Vec<u8>,
+    pub(crate) beta_bank: Vec<u16>,
     pub(crate) u_data: Vec<u8>,
     pub(crate) u_meta: BankTracker,
 }
@@ -97,23 +98,23 @@ pub(crate) struct LazyStorage<E> {
 impl<E> LazyStorage<E> {
     pub(crate) fn banks_mut(&mut self) -> LazyBanks<'_, E> {
         LazyBanks {
+            len: self.len,
             list_size: self.list_size,
             stages: self.stages,
             root_alpha: &self.root_alpha,
             alpha_data: &mut self.alpha_data,
-            alpha_meta: &mut self.alpha_meta,
-            beta0: &mut self.beta0,
-            beta_data: &mut self.beta_data,
-            beta_meta: &mut self.beta_meta,
+            alpha_bank: &mut self.alpha_bank,
+            beta_left_data: &mut self.beta_left_data,
+            beta_right_data: &mut self.beta_right_data,
+            beta_bank: &mut self.beta_bank,
             u_data: &mut self.u_data,
             u_meta: &mut self.u_meta,
             has_dynamic_pool: self.has_dynamic_pool,
         }
     }
 
+    #[inline]
     pub(crate) fn reset(&mut self) {
-        self.alpha_meta.reset();
-        self.beta_meta.reset();
         if self.has_dynamic_pool {
             self.u_meta.reset();
         }
@@ -157,6 +158,39 @@ impl<P: Copy> PathState<P> {
     /// to be populated; fills `m62.targets[0..count]` and updates `active_slots`.
     /// Callers must perform CoW buffer writes only after this returns.
     pub(crate) fn commit_m62<E: Copy>(&mut self, banks: &mut LazyBanks<'_, E>, count: usize) {
+        if self.list_size <= 64 {
+            let mut kept_mask = 0u64;
+            let mut reused_mask = 0u64;
+            for &parent in &self.m62.parents[..count] {
+                kept_mask |= 1u64 << parent;
+            }
+            for &slot in &self.active_slots {
+                if (kept_mask & (1u64 << slot)) == 0 {
+                    banks.kill_path(usize::from(slot));
+                    self.free_slots.push(slot);
+                }
+            }
+            self.active_slots.clear();
+            for i in 0..count {
+                let parent = self.m62.parents[i];
+                let p_bit = 1u64 << parent;
+                let dst = if (reused_mask & p_bit) == 0 {
+                    reused_mask |= p_bit;
+                    parent
+                } else {
+                    let new_slot = self.free_slots.pop().expect("active paths <= list_size");
+                    banks.clone_path(usize::from(parent), usize::from(new_slot));
+                    new_slot
+                };
+                self.m62.targets[i] = dst;
+                self.active_slots.push(dst);
+                let d_idx = usize::from(dst);
+                self.path_pm[d_idx] = self.m62.pms[i];
+                self.path_lex_rank[d_idx] = self.m62.new_lex[i];
+            }
+            return;
+        }
+
         for &slot in &self.active_slots {
             let idx = usize::from(slot);
             self.slot_child_count[idx] = 0;
@@ -211,19 +245,15 @@ impl<E: Copy, P: Copy> TypedWorkspace<E, P> {
         zero_p: P,
     ) -> Result<Self, Error> {
         let root_alpha = try_vec_filled(len, zero_e)?;
-        let alpha_len = checked_mul(list_size, len - 1)?;
-        let alpha_data = try_vec_filled(alpha_len, zero_e)?;
-        let alpha_meta = BankTracker::new(list_size, stages)?;
+        let stage_len = checked_mul(list_size, len - 1)?;
+        let alpha_data = try_vec_filled(stage_len, zero_e)?;
+        let bank_len = checked_mul(list_size, stages)?;
+        let alpha_bank = try_vec_filled(bank_len, 0u16)?;
 
-        let beta0 = if stages == 0 {
-            try_vec_filled(list_size, 0u8)?
-        } else {
-            Vec::new()
-        };
-        let beta_factor = checked_mul(2, len - 1)?;
-        let beta_len = checked_mul(list_size, beta_factor)?;
-        let beta_data = try_vec_filled(beta_len, 0u8)?;
-        let beta_meta = BankTracker::new(list_size, stages)?;
+        let beta_left_data = try_vec_filled(stage_len, 0u8)?;
+        let beta_right_len = checked_mul(list_size, len)?;
+        let beta_right_data = try_vec_filled(beta_right_len, 0u8)?;
+        let beta_bank = try_vec_filled(bank_len, 0u16)?;
 
         let num_chunks = if has_dynamic_pool {
             len.div_ceil(U_CHUNK)
@@ -315,15 +345,16 @@ impl<E: Copy, P: Copy> TypedWorkspace<E, P> {
 
         Ok(Self {
             lazy: LazyStorage {
+                len,
                 list_size,
                 stages,
                 has_dynamic_pool,
                 root_alpha,
                 alpha_data,
-                alpha_meta,
-                beta0,
-                beta_data,
-                beta_meta,
+                alpha_bank,
+                beta_left_data,
+                beta_right_data,
+                beta_bank,
                 u_data,
                 u_meta,
             },

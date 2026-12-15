@@ -623,4 +623,66 @@ mod tests {
         assert_eq!(out_seq, out_par);
         assert_eq!(res_seq, res_par);
     }
+
+    #[test]
+    fn rate0_zero_left_sc_and_u_buf_reuse() {
+        let tree_root_z = PolarTree::new(&[
+            FrozenSpec::FrozenZero,
+            FrozenSpec::FrozenZero,
+            FrozenSpec::FrozenZero,
+            FrozenSpec::FrozenZero,
+            FrozenSpec::Free,
+            FrozenSpec::Free,
+            FrozenSpec::Free,
+            FrozenSpec::Free,
+        ])
+        .unwrap();
+        let tree_dyn_z = PolarTree::new(&[
+            FrozenSpec::FrozenZero,
+            FrozenSpec::FrozenZero,
+            FrozenSpec::FrozenZero,
+            FrozenSpec::FrozenZero,
+            FrozenSpec::Free,
+            FrozenSpec::Free,
+            FrozenSpec::Affine {
+                constant: true,
+                dependencies: &[1, 4],
+            },
+            FrozenSpec::Free,
+        ])
+        .unwrap();
+
+        for tree in [&tree_root_z, &tree_dyn_z] {
+            let dec_c = ScDecoder::new(tree, Rule::MinSum, Traversal::Canonical).unwrap();
+            let dec_f = ScDecoder::new(tree, Rule::MinSum, Traversal::Fast).unwrap();
+            let mut ws_c_i8 = dec_c.workspace::<i8>().unwrap();
+            let mut ws_f_i8 = dec_f.workspace::<i8>().unwrap();
+            let mut ws_c_f32 = dec_c.workspace::<f32>().unwrap();
+            let mut ws_f_f32 = dec_f.workspace::<f32>().unwrap();
+            let mut out_c = [0u8; 8];
+            let mut out_f = [0u8; 8];
+
+            for ch_i8 in [
+                [4i8, -3, 2, -1, 5, -6, 7, -8],
+                [-4i8, 3, -2, 1, -5, 6, -7, 8],
+            ] {
+                let rc = dec_c.decode_into(&ch_i8, &mut ws_c_i8, &mut out_c).unwrap();
+                let rf = dec_f.decode_into(&ch_i8, &mut ws_f_i8, &mut out_f).unwrap();
+                assert_eq!(rc, rf);
+                assert_eq!(out_c, out_f);
+                assert_eq!(ws_c_i8.x_hat(), ws_f_i8.x_hat());
+
+                let ch_f32: [f32; 8] = core::array::from_fn(|i| f32::from(ch_i8[i]) * 0.5);
+                let rcf = dec_c
+                    .decode_into(&ch_f32, &mut ws_c_f32, &mut out_c)
+                    .unwrap();
+                let rff = dec_f
+                    .decode_into(&ch_f32, &mut ws_f_f32, &mut out_f)
+                    .unwrap();
+                assert_eq!(rcf, rff);
+                assert_eq!(out_c, out_f);
+                assert_eq!(ws_c_f32.x_hat(), ws_f_f32.x_hat());
+            }
+        }
+    }
 }

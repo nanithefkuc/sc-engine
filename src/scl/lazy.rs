@@ -1,4 +1,5 @@
-//! Tal–Vardy lazy-copy stage banks (`alpha`, `beta`) and chunked CoW `u` history.
+//! Stack-lifetime `alpha` / `beta_left` stage banks, per-slot `beta_right` scratch,
+//! and chunked copy-on-write `u` history for dynamic affine trees.
 
 use crate::Error;
 use crate::alloc_util::{checked_mul, try_vec_filled};
@@ -8,7 +9,7 @@ use alloc::vec::Vec;
 /// Chunk width (in bytes) for copy-on-write dynamic `u` history storage.
 pub(crate) const U_CHUNK: usize = 64;
 
-/// Sentinel indicating that a path holds no assigned bank in a stage/chunk group.
+/// Sentinel indicating that a path holds no assigned bank in a `u` chunk group.
 pub(crate) const INVALID_BANK: u16 = u16::MAX;
 
 /// Position of a node relative to its parent in the polar tree.
@@ -19,7 +20,7 @@ pub(crate) enum ChildSide {
     Right,
 }
 
-/// Result of a copy-on-write bank acquisition.
+/// Result of a copy-on-write `u` chunk bank acquisition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CowAlloc {
     Reuse(usize),
@@ -27,7 +28,7 @@ pub(crate) enum CowAlloc {
     CopyFrom { dst: usize, src: usize },
 }
 
-/// Per-stage or per-chunk lazy-copy bank reference counts, path pointers, and free stacks.
+/// Per-chunk lazy-copy bank reference counts, path pointers, and free stacks for dynamic `u`.
 #[derive(Debug)]
 pub(crate) struct BankTracker {
     list_size: usize,
@@ -118,21 +119,6 @@ impl BankTracker {
         b
     }
 
-    pub(crate) fn acquire_replace(&mut self, slot: usize, group: usize) -> usize {
-        let p_idx = slot * self.num_groups + group;
-        let old = self.ptrs[p_idx];
-        if old != INVALID_BANK {
-            let r_idx = group * self.list_size + usize::from(old);
-            if self.refs[r_idx] == 1 {
-                return usize::from(old);
-            }
-            self.refs[r_idx] -= 1;
-        }
-        let new_b = self.pop_free(group);
-        self.ptrs[p_idx] = new_b;
-        usize::from(new_b)
-    }
-
     pub(crate) fn acquire_cow(&mut self, slot: usize, group: usize) -> CowAlloc {
         let p_idx = slot * self.num_groups + group;
         let old = self.ptrs[p_idx];
@@ -161,21 +147,73 @@ pub(crate) const fn alpha_stage_base(list_size: usize, stage: usize) -> usize {
 }
 
 #[inline]
-pub(crate) const fn beta_stage_base(list_size: usize, stage: usize) -> usize {
-    debug_assert!(stage >= 1);
-    list_size * ((1usize << stage) - 2)
+fn xor_assign_u8_inline(dst: &mut [u8], src: &[u8]) {
+    let len = dst.len();
+    debug_assert_eq!(len, src.len());
+    match (dst, src) {
+        ([d], [s]) => *d ^= *s,
+        ([d0, d1], [s0, s1]) => {
+            let w = u16::from_ne_bytes([*d0, *d1]) ^ u16::from_ne_bytes([*s0, *s1]);
+            [*d0, *d1] = w.to_ne_bytes();
+        }
+        ([d0, d1, d2, d3], [s0, s1, s2, s3]) => {
+            let w =
+                u32::from_ne_bytes([*d0, *d1, *d2, *d3]) ^ u32::from_ne_bytes([*s0, *s1, *s2, *s3]);
+            [*d0, *d1, *d2, *d3] = w.to_ne_bytes();
+        }
+        (d, s) if len <= 32 => {
+            let (d_chunks, _) = d.as_chunks_mut::<8>();
+            let (s_chunks, _) = s.as_chunks::<8>();
+            for (dc, sc) in d_chunks.iter_mut().zip(s_chunks) {
+                *dc = (u64::from_ne_bytes(*dc) ^ u64::from_ne_bytes(*sc)).to_ne_bytes();
+            }
+        }
+        (d, s) => xor_assign_u8(d, s),
+    }
 }
 
-/// Disjoint mutable view over `alpha`, `beta`, and chunked `u` lazy-copy pools.
+#[inline]
+fn xor_u8_into(dst: &mut [u8], a: &[u8], b: &[u8]) {
+    let len = dst.len();
+    debug_assert_eq!(len, a.len());
+    debug_assert_eq!(len, b.len());
+    match (dst, a, b) {
+        ([d], [x], [y]) => *d = *x ^ *y,
+        ([d0, d1], [x0, x1], [y0, y1]) => {
+            let w = u16::from_ne_bytes([*x0, *x1]) ^ u16::from_ne_bytes([*y0, *y1]);
+            [*d0, *d1] = w.to_ne_bytes();
+        }
+        ([d0, d1, d2, d3], [x0, x1, x2, x3], [y0, y1, y2, y3]) => {
+            let w =
+                u32::from_ne_bytes([*x0, *x1, *x2, *x3]) ^ u32::from_ne_bytes([*y0, *y1, *y2, *y3]);
+            [*d0, *d1, *d2, *d3] = w.to_ne_bytes();
+        }
+        (d, x, y) if len <= 32 => {
+            let (d_chunks, _) = d.as_chunks_mut::<8>();
+            let (x_chunks, _) = x.as_chunks::<8>();
+            let (y_chunks, _) = y.as_chunks::<8>();
+            for ((dc, xc), yc) in d_chunks.iter_mut().zip(x_chunks).zip(y_chunks) {
+                *dc = (u64::from_ne_bytes(*xc) ^ u64::from_ne_bytes(*yc)).to_ne_bytes();
+            }
+        }
+        (d, x, y) => {
+            d.copy_from_slice(x);
+            xor_assign_u8(d, y);
+        }
+    }
+}
+
+/// Disjoint mutable view over stack-lifetime `alpha` / `beta` pools and CoW `u` history.
 pub(crate) struct LazyBanks<'a, E> {
+    pub(crate) len: usize,
     pub(crate) list_size: usize,
     pub(crate) stages: usize,
     pub(crate) root_alpha: &'a [E],
     pub(crate) alpha_data: &'a mut [E],
-    pub(crate) alpha_meta: &'a mut BankTracker,
-    pub(crate) beta0: &'a mut [u8],
-    pub(crate) beta_data: &'a mut [u8],
-    pub(crate) beta_meta: &'a mut BankTracker,
+    pub(crate) alpha_bank: &'a mut [u16],
+    pub(crate) beta_left_data: &'a mut [u8],
+    pub(crate) beta_right_data: &'a mut [u8],
+    pub(crate) beta_bank: &'a mut [u16],
     pub(crate) u_data: &'a mut [u8],
     pub(crate) u_meta: &'a mut BankTracker,
     pub(crate) has_dynamic_pool: bool,
@@ -187,7 +225,7 @@ impl<E: Copy> LazyBanks<'_, E> {
         if stage == self.stages {
             self.root_alpha
         } else {
-            let bank = self.alpha_meta.bank(slot, stage);
+            let bank = usize::from(self.alpha_bank[slot * self.stages + stage]);
             let len = 1usize << stage;
             let start = alpha_stage_base(self.list_size, stage) + bank * len;
             &self.alpha_data[start..start + len]
@@ -199,6 +237,28 @@ impl<E: Copy> LazyBanks<'_, E> {
         self.read_alpha(slot, stage)[0]
     }
 
+    #[inline]
+    pub(crate) fn alpha_node_stage<'s>(
+        &'s self,
+        stage: usize,
+        slots: &[u16],
+        src_offs: &mut [usize],
+    ) -> &'s [E] {
+        if stage == self.stages {
+            src_offs[..slots.len()].fill(0);
+            self.root_alpha
+        } else {
+            for (&slot_u16, dst) in slots.iter().zip(src_offs) {
+                let slot = usize::from(slot_u16);
+                let bank = usize::from(self.alpha_bank[slot * self.stages + stage]);
+                *dst = bank << stage;
+            }
+            let base = alpha_stage_base(self.list_size, stage);
+            &self.alpha_data[base..base + self.list_size * (1usize << stage)]
+        }
+    }
+
+    #[inline]
     pub(crate) fn alpha_parent_and_child_mut(
         &mut self,
         slot: usize,
@@ -207,8 +267,11 @@ impl<E: Copy> LazyBanks<'_, E> {
         debug_assert!(stage >= 1 && stage <= self.stages);
         let child_stage = stage - 1;
         let half = 1usize << child_stage;
-        let dst_bank = self.alpha_meta.acquire_replace(slot, child_stage);
-        let dst_offset = alpha_stage_base(self.list_size, child_stage) + dst_bank * half;
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            self.alpha_bank[slot * self.stages + child_stage] = slot as u16;
+        }
+        let dst_offset = alpha_stage_base(self.list_size, child_stage) + slot * half;
 
         if stage == self.stages {
             (
@@ -216,7 +279,7 @@ impl<E: Copy> LazyBanks<'_, E> {
                 &mut self.alpha_data[dst_offset..dst_offset + half],
             )
         } else {
-            let src_bank = self.alpha_meta.bank(slot, stage);
+            let src_bank = usize::from(self.alpha_bank[slot * self.stages + stage]);
             let parent_size = 1usize << stage;
             let split = alpha_stage_base(self.list_size, stage);
             let (lower, upper) = self.alpha_data.split_at_mut(split);
@@ -228,17 +291,109 @@ impl<E: Copy> LazyBanks<'_, E> {
         }
     }
 
+    #[inline]
+    pub(crate) fn prepare_f_batch(
+        &mut self,
+        stage: usize,
+        slots: &[u16],
+        src_offs: &mut [usize],
+        dst_offs: &mut [usize],
+    ) -> (&[E], &mut [E]) {
+        debug_assert!(stage >= 1 && stage <= self.stages);
+        let child_stage = stage - 1;
+        let half = 1usize << child_stage;
+        let is_root = stage == self.stages;
+        for ((&slot_u16, src_off), dst_off) in slots.iter().zip(src_offs).zip(dst_offs) {
+            let slot = usize::from(slot_u16);
+            *src_off = if is_root {
+                0
+            } else {
+                usize::from(self.alpha_bank[slot * self.stages + stage]) << stage
+            };
+            self.alpha_bank[slot * self.stages + child_stage] = slot_u16;
+            *dst_off = slot * half;
+        }
+        let dst_base = alpha_stage_base(self.list_size, child_stage);
+        let dst_len = self.list_size * half;
+        if is_root {
+            (
+                self.root_alpha,
+                &mut self.alpha_data[dst_base..dst_base + dst_len],
+            )
+        } else {
+            let split = alpha_stage_base(self.list_size, stage);
+            let (lower, upper) = self.alpha_data.split_at_mut(split);
+            (upper, &mut lower[dst_base..dst_base + dst_len])
+        }
+    }
+
+    #[inline]
+    pub(crate) fn prepare_g_batch(
+        &mut self,
+        stage: usize,
+        slots: &[u16],
+        src_offs: &mut [usize],
+        beta_offs: &mut [usize],
+        dst_offs: &mut [usize],
+    ) -> (&[E], &[u8], &mut [E]) {
+        debug_assert!(stage >= 1 && stage <= self.stages);
+        let child_stage = stage - 1;
+        let half = 1usize << child_stage;
+        let is_root = stage == self.stages;
+        for (((&slot_u16, src_off), beta_off), dst_off) in
+            slots.iter().zip(src_offs).zip(beta_offs).zip(dst_offs)
+        {
+            let slot = usize::from(slot_u16);
+            *src_off = if is_root {
+                0
+            } else {
+                usize::from(self.alpha_bank[slot * self.stages + stage]) << stage
+            };
+            let bb = usize::from(self.beta_bank[slot * self.stages + child_stage]);
+            *beta_off = bb * half;
+            self.alpha_bank[slot * self.stages + child_stage] = slot_u16;
+            *dst_off = slot * half;
+        }
+        let stage_base = alpha_stage_base(self.list_size, child_stage);
+        let stage_len = self.list_size * half;
+        let beta_stage = &self.beta_left_data[stage_base..stage_base + stage_len];
+        if is_root {
+            (
+                self.root_alpha,
+                beta_stage,
+                &mut self.alpha_data[stage_base..stage_base + stage_len],
+            )
+        } else {
+            let split = alpha_stage_base(self.list_size, stage);
+            let (lower, upper) = self.alpha_data.split_at_mut(split);
+            (
+                upper,
+                beta_stage,
+                &mut lower[stage_base..stage_base + stage_len],
+            )
+        }
+    }
+
+    #[inline]
+    pub(crate) fn g_zero_slices_mut(&mut self, slot: usize, stage: usize) -> (&[E], &mut [E]) {
+        self.alpha_parent_and_child_mut(slot, stage)
+    }
+
+    #[inline]
     pub(crate) fn g_slices_mut(&mut self, slot: usize, stage: usize) -> (&[E], &[u8], &mut [E]) {
         debug_assert!(stage >= 1 && stage <= self.stages);
-        let parent_size = 1usize << stage;
-        let half = parent_size >> 1;
-        let beta_bank = self.beta_meta.bank(slot, stage - 1);
-        let beta_start = beta_stage_base(self.list_size, stage) + beta_bank * parent_size;
-        let beta_left = &self.beta_data[beta_start..beta_start + half];
-
         let child_stage = stage - 1;
-        let dst_bank = self.alpha_meta.acquire_replace(slot, child_stage);
-        let dst_offset = alpha_stage_base(self.list_size, child_stage) + dst_bank * half;
+        let half = 1usize << child_stage;
+        let beta_bank = usize::from(self.beta_bank[slot * self.stages + child_stage]);
+        let stage_base = alpha_stage_base(self.list_size, child_stage);
+        let beta_start = stage_base + beta_bank * half;
+        let beta_left = &self.beta_left_data[beta_start..beta_start + half];
+
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            self.alpha_bank[slot * self.stages + child_stage] = slot as u16;
+        }
+        let dst_offset = stage_base + slot * half;
 
         if stage == self.stages {
             (
@@ -247,7 +402,8 @@ impl<E: Copy> LazyBanks<'_, E> {
                 &mut self.alpha_data[dst_offset..dst_offset + half],
             )
         } else {
-            let src_bank = self.alpha_meta.bank(slot, stage);
+            let src_bank = usize::from(self.alpha_bank[slot * self.stages + stage]);
+            let parent_size = 1usize << stage;
             let split = alpha_stage_base(self.list_size, stage);
             let (lower, upper) = self.alpha_data.split_at_mut(split);
             let src_start = src_bank * parent_size;
@@ -259,50 +415,26 @@ impl<E: Copy> LazyBanks<'_, E> {
         }
     }
 
+    #[inline]
     fn writable_beta_target(
         &mut self,
         slot: usize,
         node_stage: usize,
         side: ChildSide,
     ) -> &mut [u8] {
+        let size = 1usize << node_stage;
         match side {
-            ChildSide::Root => {
-                if self.stages == 0 {
-                    return &mut self.beta0[slot..=slot];
-                }
-                let bank_len = 1usize << self.stages;
-                let bank = self.beta_meta.acquire_replace(slot, self.stages - 1);
-                let start = beta_stage_base(self.list_size, self.stages) + bank * bank_len;
-                &mut self.beta_data[start..start + bank_len]
-            }
             ChildSide::Left => {
-                let target_stage = node_stage + 1;
-                let half = 1usize << node_stage;
-                let bank_len = half * 2;
-                let bank = self.beta_meta.acquire_replace(slot, target_stage - 1);
-                let start = beta_stage_base(self.list_size, target_stage) + bank * bank_len;
-                &mut self.beta_data[start..start + half]
+                #[allow(clippy::cast_possible_truncation)]
+                {
+                    self.beta_bank[slot * self.stages + node_stage] = slot as u16;
+                }
+                let start = alpha_stage_base(self.list_size, node_stage) + slot * size;
+                &mut self.beta_left_data[start..start + size]
             }
-            ChildSide::Right => {
-                let target_stage = node_stage + 1;
-                let half = 1usize << node_stage;
-                let bank_len = half * 2;
-                let stage_start = beta_stage_base(self.list_size, target_stage);
-                let stage_slice =
-                    &mut self.beta_data[stage_start..stage_start + self.list_size * bank_len];
-                let bank = match self.beta_meta.acquire_cow(slot, target_stage - 1) {
-                    CowAlloc::Reuse(b) => b,
-                    CowAlloc::Fresh(b) => {
-                        stage_slice[b * bank_len..b * bank_len + half].fill(0);
-                        b
-                    }
-                    CowAlloc::CopyFrom { dst, src } => {
-                        stage_slice
-                            .copy_within(src * bank_len..src * bank_len + half, dst * bank_len);
-                        dst
-                    }
-                };
-                &mut stage_slice[bank * bank_len + half..bank * bank_len + bank_len]
+            ChildSide::Right | ChildSide::Root => {
+                let start = slot * self.len;
+                &mut self.beta_right_data[start..start + size]
             }
         }
     }
@@ -325,6 +457,17 @@ impl<E: Copy> LazyBanks<'_, E> {
     }
 
     #[inline]
+    pub(crate) fn write_fast_node_beta_fill(
+        &mut self,
+        slot: usize,
+        node_stage: usize,
+        side: ChildSide,
+        bit: u8,
+    ) {
+        self.writable_beta_target(slot, node_stage, side).fill(bit);
+    }
+
+    #[inline]
     pub(crate) fn write_fast_node_beta_xor1(
         &mut self,
         slot: usize,
@@ -341,70 +484,76 @@ impl<E: Copy> LazyBanks<'_, E> {
         }
     }
 
+    #[inline]
     pub(crate) fn combine_to_parent(&mut self, slot: usize, stage: usize, side: ChildSide) {
         debug_assert!(stage >= 1 && stage <= self.stages);
         let size = 1usize << stage;
         let half = size >> 1;
+        let child_stage = stage - 1;
+        let src_bank = usize::from(self.beta_bank[slot * self.stages + child_stage]);
+        let src_l_start = alpha_stage_base(self.list_size, child_stage) + src_bank * half;
 
-        if side == ChildSide::Root {
-            let stage_start = beta_stage_base(self.list_size, stage);
-            let stage_slice = &mut self.beta_data[stage_start..stage_start + self.list_size * size];
-            let bank = match self.beta_meta.acquire_cow(slot, stage - 1) {
-                CowAlloc::Reuse(b) | CowAlloc::Fresh(b) => b,
-                CowAlloc::CopyFrom { dst, src } => {
-                    stage_slice.copy_within(src * size..(src + 1) * size, dst * size);
-                    dst
-                }
-            };
-            let (left, right) = stage_slice[bank * size..(bank + 1) * size].split_at_mut(half);
-            xor_assign_u8(left, right);
-            return;
-        }
-
-        let parent_stage = stage + 1;
-        let p_size = size * 2;
-        let src_bank = self.beta_meta.bank(slot, stage - 1);
-        let split = beta_stage_base(self.list_size, parent_stage);
-        let (lower, upper) = self.beta_data.split_at_mut(split);
-        let src_base = beta_stage_base(self.list_size, stage) + src_bank * size;
-        let (src_l, src_r) = lower[src_base..src_base + size].split_at(half);
-
-        let dst_slice = match side {
+        match side {
             ChildSide::Left => {
-                let bank = self.beta_meta.acquire_replace(slot, parent_stage - 1);
-                &mut upper[bank * p_size..bank * p_size + size]
+                #[allow(clippy::cast_possible_truncation)]
+                {
+                    self.beta_bank[slot * self.stages + stage] = slot as u16;
+                }
+                let split = alpha_stage_base(self.list_size, stage);
+                let (lower, upper) = self.beta_left_data.split_at_mut(split);
+                let src_l = &lower[src_l_start..src_l_start + half];
+                let right_start = slot * self.len;
+                let src_r = &self.beta_right_data[right_start..right_start + half];
+                let dst = &mut upper[slot * size..slot * size + size];
+                let (dst_l, dst_r) = dst.split_at_mut(half);
+                xor_u8_into(dst_l, src_l, src_r);
+                dst_r.copy_from_slice(src_r);
             }
-            ChildSide::Right => {
-                let bank = match self.beta_meta.acquire_cow(slot, parent_stage - 1) {
-                    CowAlloc::Reuse(b) => b,
-                    CowAlloc::Fresh(b) => {
-                        upper[b * p_size..b * p_size + size].fill(0);
-                        b
-                    }
-                    CowAlloc::CopyFrom { dst, src } => {
-                        upper.copy_within(src * p_size..src * p_size + size, dst * p_size);
-                        dst
-                    }
-                };
-                &mut upper[bank * p_size + size..bank * p_size + p_size]
+            ChildSide::Right | ChildSide::Root => {
+                let src_l = &self.beta_left_data[src_l_start..src_l_start + half];
+                let dst_start = slot * self.len;
+                let dst = &mut self.beta_right_data[dst_start..dst_start + size];
+                dst.copy_within(0..half, half);
+                xor_assign_u8_inline(&mut dst[..half], src_l);
             }
-            ChildSide::Root => unreachable!(),
-        };
-        let (dst_l, dst_r) = dst_slice.split_at_mut(half);
-        dst_l.copy_from_slice(src_l);
-        xor_assign_u8(dst_l, src_r);
-        dst_r.copy_from_slice(src_r);
+        }
     }
 
-    pub(crate) fn read_root_beta(&self, slot: usize, dst: &mut [u8]) {
-        if self.stages == 0 {
-            dst[0] = self.beta0[slot];
-        } else {
-            let n = 1usize << self.stages;
-            let bank = self.beta_meta.bank(slot, self.stages - 1);
-            let start = beta_stage_base(self.list_size, self.stages) + bank * n;
-            dst.copy_from_slice(&self.beta_data[start..start + n]);
+    #[inline]
+    pub(crate) fn combine_zero_left_to_parent(
+        &mut self,
+        slot: usize,
+        stage: usize,
+        side: ChildSide,
+    ) {
+        debug_assert!(stage >= 1 && stage <= self.stages);
+        let size = 1usize << stage;
+        let half = size >> 1;
+        let right_start = slot * self.len;
+
+        match side {
+            ChildSide::Left => {
+                #[allow(clippy::cast_possible_truncation)]
+                {
+                    self.beta_bank[slot * self.stages + stage] = slot as u16;
+                }
+                let dst_start = alpha_stage_base(self.list_size, stage) + slot * size;
+                let src_r = &self.beta_right_data[right_start..right_start + half];
+                let (dst_l, dst_r) =
+                    self.beta_left_data[dst_start..dst_start + size].split_at_mut(half);
+                dst_l.copy_from_slice(src_r);
+                dst_r.copy_from_slice(src_r);
+            }
+            ChildSide::Right | ChildSide::Root => {
+                self.beta_right_data[right_start..right_start + size].copy_within(0..half, half);
+            }
         }
+    }
+
+    #[inline]
+    pub(crate) fn read_root_beta(&self, slot: usize, dst: &mut [u8]) {
+        let start = slot * self.len;
+        dst.copy_from_slice(&self.beta_right_data[start..start + self.len]);
     }
 
     #[inline]
@@ -463,8 +612,6 @@ impl<E: Copy> LazyBanks<'_, E> {
 
     #[inline]
     pub(crate) fn kill_path(&mut self, slot: usize) {
-        self.alpha_meta.kill_slot(slot);
-        self.beta_meta.kill_slot(slot);
         if self.has_dynamic_pool {
             self.u_meta.kill_slot(slot);
         }
@@ -472,8 +619,14 @@ impl<E: Copy> LazyBanks<'_, E> {
 
     #[inline]
     pub(crate) fn clone_path(&mut self, src: usize, dst: usize) {
-        self.alpha_meta.clone_slot(src, dst);
-        self.beta_meta.clone_slot(src, dst);
+        if self.stages > 0 {
+            let src_off = src * self.stages;
+            let dst_off = dst * self.stages;
+            self.alpha_bank
+                .copy_within(src_off..src_off + self.stages, dst_off);
+            self.beta_bank
+                .copy_within(src_off..src_off + self.stages, dst_off);
+        }
         if self.has_dynamic_pool {
             self.u_meta.clone_slot(src, dst);
         }

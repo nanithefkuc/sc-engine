@@ -29,14 +29,34 @@ pub(crate) enum NodeKind {
     Spc { parity: u8 },
 }
 
+const FLAG_ALL_ZERO_BETA: u8 = 1 << 0;
+const FLAG_NEEDS_U_UPDATE: u8 = 1 << 1;
+const FLAG_ZERO_REP_BETA0: u8 = 1 << 2;
+
 /// Compiled node entry in the flat 1-based heap array `nodes[1..2*N]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CompiledNode {
     pub(crate) kind: NodeKind,
+    flags: u8,
     /// Start offset into `const_betas` for maximal `Rate0`/`Rep` nodes (`0` otherwise).
     pub(crate) beta_offset: u32,
-    /// Whether ANY leaf inside this subtree is read by a later `Affine` equation.
-    pub(crate) needs_u_update: bool,
+}
+
+impl CompiledNode {
+    #[inline]
+    pub(crate) const fn is_all_zero_beta(self) -> bool {
+        (self.flags & FLAG_ALL_ZERO_BETA) != 0
+    }
+
+    #[inline]
+    pub(crate) const fn needs_u_update(self) -> bool {
+        (self.flags & FLAG_NEEDS_U_UPDATE) != 0
+    }
+
+    #[inline]
+    pub(crate) const fn is_zero_rep_beta0(self) -> bool {
+        (self.flags & FLAG_ZERO_REP_BETA0) != 0
+    }
 }
 
 /// Diagnostic counts of maximal fast constituent nodes (exposed via `internals`).
@@ -184,22 +204,30 @@ impl PolarTree {
             node_count,
             CompiledNode {
                 kind: NodeKind::Internal,
+                flags: 0,
                 beta_offset: 0,
-                needs_u_update: false,
             },
         )?;
 
         // Stage 0 leaves live at heap indices `len..(2 * len)`.
         for i in 0..len {
-            let kind = match leaves[i] {
-                LeafKind::Free => NodeKind::Rate1,
-                LeafKind::Static(_) => NodeKind::Rate0,
-                LeafKind::Dynamic { .. } => NodeKind::Internal,
+            let (kind, is_all_zero_beta) = match leaves[i] {
+                LeafKind::Free => (NodeKind::Rate1, false),
+                LeafKind::Static(v) => (NodeKind::Rate0, v == 0),
+                LeafKind::Dynamic { .. } => (NodeKind::Internal, false),
             };
+            let mut flags = if is_all_zero_beta {
+                FLAG_ALL_ZERO_BETA
+            } else {
+                0
+            };
+            if has_dynamic && referenced_by_dynamic[i] {
+                flags |= FLAG_NEEDS_U_UPDATE;
+            }
             nodes[len + i] = CompiledNode {
                 kind,
+                flags,
                 beta_offset: 0,
-                needs_u_update: has_dynamic && referenced_by_dynamic[i],
             };
         }
 
@@ -210,29 +238,55 @@ impl PolarTree {
                 let id = blocks + block;
                 let left = nodes[id * 2];
                 let right = nodes[id * 2 + 1];
-                let needs_u_update = left.needs_u_update || right.needs_u_update;
-                let kind = match (left.kind, right.kind) {
-                    (NodeKind::Rate0, NodeKind::Rate0) => NodeKind::Rate0,
-                    (NodeKind::Rate1, NodeKind::Rate1) => NodeKind::Rate1,
-                    (NodeKind::Rate0, NodeKind::Rep) => NodeKind::Rep,
-                    (NodeKind::Rate0, NodeKind::Rate1) if s == 1 => NodeKind::Rep,
+                let mut flags = if left.needs_u_update() || right.needs_u_update() {
+                    FLAG_NEEDS_U_UPDATE
+                } else {
+                    0
+                };
+                let (kind, extra_flags) = match (left.kind, right.kind) {
+                    (NodeKind::Rate0, NodeKind::Rate0) => (
+                        NodeKind::Rate0,
+                        if left.is_all_zero_beta() && right.is_all_zero_beta() {
+                            FLAG_ALL_ZERO_BETA
+                        } else {
+                            0
+                        },
+                    ),
+                    (NodeKind::Rate1, NodeKind::Rate1) => (NodeKind::Rate1, 0),
+                    (NodeKind::Rate0, NodeKind::Rep) => (
+                        NodeKind::Rep,
+                        if left.is_all_zero_beta() && right.is_zero_rep_beta0() {
+                            FLAG_ZERO_REP_BETA0
+                        } else {
+                            0
+                        },
+                    ),
+                    (NodeKind::Rate0, NodeKind::Rate1) if s == 1 => (
+                        NodeKind::Rep,
+                        if left.is_all_zero_beta() {
+                            FLAG_ZERO_REP_BETA0
+                        } else {
+                            0
+                        },
+                    ),
                     (NodeKind::Rep, NodeKind::Rate1) if s == 2 => {
                         let start = block << s;
                         let parity = match leaves[start] {
                             LeafKind::Static(p) => p,
                             _ => unreachable!("Rep leaf 0 at M=4 must be static"),
                         };
-                        NodeKind::Spc { parity }
+                        (NodeKind::Spc { parity }, 0)
                     }
                     (NodeKind::Spc { parity }, NodeKind::Rate1) if s >= 3 => {
-                        NodeKind::Spc { parity }
+                        (NodeKind::Spc { parity }, 0)
                     }
-                    _ => NodeKind::Internal,
+                    _ => (NodeKind::Internal, 0),
                 };
+                flags |= extra_flags;
                 nodes[id] = CompiledNode {
                     kind,
+                    flags,
                     beta_offset: 0,
-                    needs_u_update,
                 };
             }
         }
@@ -462,7 +516,9 @@ mod tests {
         let dyn_tree = PolarTree::new(&spec_dyn).unwrap();
         assert!(dyn_tree.has_dynamic());
         assert_eq!(dyn_tree.node(2).kind, NodeKind::Rep);
-        assert!(dyn_tree.node(2).needs_u_update);
+        assert!(dyn_tree.node(2).needs_u_update());
+        assert!(dyn_tree.node(2).is_zero_rep_beta0());
+        assert!(core::mem::size_of::<CompiledNode>() == 8);
     }
 
     #[test]
