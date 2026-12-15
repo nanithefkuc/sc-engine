@@ -1,0 +1,324 @@
+pub mod sc_engine
+pub mod sc_engine::internals
+pub struct sc_engine::internals::NodeSummary
+pub sc_engine::internals::NodeSummary::dynamic_count: usize
+pub sc_engine::internals::NodeSummary::free_count: usize
+pub sc_engine::internals::NodeSummary::length: usize
+pub sc_engine::internals::NodeSummary::rate0_nodes: usize
+pub sc_engine::internals::NodeSummary::rate1_nodes: usize
+pub sc_engine::internals::NodeSummary::rep_nodes: usize
+pub sc_engine::internals::NodeSummary::spc_nodes: usize
+impl core::clone::Clone for sc_engine::internals::NodeSummary
+pub fn sc_engine::internals::NodeSummary::clone(&self) -> Self
+impl core::cmp::Eq for sc_engine::internals::NodeSummary
+impl core::cmp::PartialEq for sc_engine::internals::NodeSummary
+pub fn sc_engine::internals::NodeSummary::eq(&self, &Self) -> bool
+impl core::fmt::Debug for sc_engine::internals::NodeSummary
+pub fn sc_engine::internals::NodeSummary::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for sc_engine::internals::NodeSummary
+impl core::marker::StructuralPartialEq for sc_engine::internals::NodeSummary
+impl core::marker::Freeze for sc_engine::internals::NodeSummary
+impl core::marker::Send for sc_engine::internals::NodeSummary
+impl core::marker::Sync for sc_engine::internals::NodeSummary
+impl core::marker::Unpin for sc_engine::internals::NodeSummary
+impl core::marker::UnsafeUnpin for sc_engine::internals::NodeSummary
+impl core::panic::unwind_safe::RefUnwindSafe for sc_engine::internals::NodeSummary
+impl core::panic::unwind_safe::UnwindSafe for sc_engine::internals::NodeSummary
+pub fn sc_engine::internals::active_backend() -> simdispatch::backend::Backend
+pub fn sc_engine::internals::f_exact_into(&[f32], &[f32], &mut [f32])
+pub fn sc_engine::internals::f_min_sum_f32(&[f32], &[f32], &mut [f32])
+pub fn sc_engine::internals::f_min_sum_i32(&[i32], &[i32], &mut [i32])
+pub fn sc_engine::internals::g_f32_exact(&[f32], &[f32], &[u8], &mut [f32]) -> core::result::Result<(), usize>
+pub fn sc_engine::internals::g_f32_finite(&[f32], &[f32], &[u8], &mut [f32])
+pub fn sc_engine::internals::g_f32_sentinel(&[f32], &[f32], &[u8], &mut [f32]) -> core::result::Result<(), usize>
+pub fn sc_engine::internals::g_i32_finite(&[i32], &[i32], &[u8], &mut [i32])
+pub fn sc_engine::internals::g_i32_sentinel(&[i32], &[i32], &[u8], &mut [i32]) -> core::result::Result<(), usize>
+pub fn sc_engine::internals::hard_parity_min_i32(&[i32], &mut [u8]) -> (u8, i32, i32, usize)
+pub fn sc_engine::internals::node_summary(&sc_engine::tree::PolarTree) -> sc_engine::internals::NodeSummary
+pub fn sc_engine::internals::rate0_cost_i32_finite(&[i32], &[u8]) -> u64
+pub fn sc_engine::internals::rep_costs_i32_finite(&[i32], &[u8]) -> (u64, u64)
+pub fn sc_engine::internals::softplus_neg_f64(f64) -> f64
+pub fn sc_engine::internals::xor_assign_u8(&mut [u8], &[u8])
+pub mod sc_engine::sc
+pub struct sc_engine::sc::ScDecoder<'t>
+impl<'t> sc_engine::sc::ScDecoder<'t>
+pub fn sc_engine::sc::ScDecoder<'t>::decode_into<L: softmetric::llr::repr::Llr>(&self, &[L], &mut sc_engine::sc::ScWorkspace<L>, &mut [u8]) -> core::result::Result<sc_engine::DecodeReport, sc_engine::Error>
+pub const fn sc_engine::sc::ScDecoder<'t>::new(&'t sc_engine::tree::PolarTree, sc_engine::Rule, sc_engine::Traversal) -> core::result::Result<Self, sc_engine::Error>
+pub const fn sc_engine::sc::ScDecoder<'t>::rule(&self) -> sc_engine::Rule
+pub const fn sc_engine::sc::ScDecoder<'t>::traversal(&self) -> sc_engine::Traversal
+pub const fn sc_engine::sc::ScDecoder<'t>::tree(&self) -> &'t sc_engine::tree::PolarTree
+pub fn sc_engine::sc::ScDecoder<'t>::workspace<L: softmetric::llr::repr::Llr>(&self) -> core::result::Result<sc_engine::sc::ScWorkspace<L>, sc_engine::Error>
+impl<'t> core::clone::Clone for sc_engine::sc::ScDecoder<'t>
+pub fn sc_engine::sc::ScDecoder<'t>::clone(&self) -> Self
+impl<'t> core::fmt::Debug for sc_engine::sc::ScDecoder<'t>
+pub fn sc_engine::sc::ScDecoder<'t>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'t> core::marker::Copy for sc_engine::sc::ScDecoder<'t>
+impl<'t> core::marker::Freeze for sc_engine::sc::ScDecoder<'t>
+impl<'t> core::marker::Send for sc_engine::sc::ScDecoder<'t>
+impl<'t> core::marker::Sync for sc_engine::sc::ScDecoder<'t>
+impl<'t> core::marker::Unpin for sc_engine::sc::ScDecoder<'t>
+impl<'t> core::marker::UnsafeUnpin for sc_engine::sc::ScDecoder<'t>
+impl<'t> core::panic::unwind_safe::RefUnwindSafe for sc_engine::sc::ScDecoder<'t>
+impl<'t> core::panic::unwind_safe::UnwindSafe for sc_engine::sc::ScDecoder<'t>
+pub struct sc_engine::sc::ScWorkspace<L>
+impl<L> sc_engine::sc::ScWorkspace<L>
+pub fn sc_engine::sc::ScWorkspace<L>::u_hat(&self) -> core::option::Option<&[u8]>
+pub fn sc_engine::sc::ScWorkspace<L>::x_hat(&self) -> core::option::Option<&[u8]>
+impl<L> core::clone::Clone for sc_engine::sc::ScWorkspace<L>
+pub fn sc_engine::sc::ScWorkspace<L>::clone(&self) -> Self
+impl<L> core::fmt::Debug for sc_engine::sc::ScWorkspace<L>
+pub fn sc_engine::sc::ScWorkspace<L>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<L> core::marker::Freeze for sc_engine::sc::ScWorkspace<L> where core::marker::PhantomData<fn() -> L>: core::marker::Freeze
+impl<L> core::marker::Send for sc_engine::sc::ScWorkspace<L> where core::marker::PhantomData<fn() -> L>: core::marker::Send
+impl<L> core::marker::Sync for sc_engine::sc::ScWorkspace<L> where core::marker::PhantomData<fn() -> L>: core::marker::Sync
+impl<L> core::marker::Unpin for sc_engine::sc::ScWorkspace<L> where core::marker::PhantomData<fn() -> L>: core::marker::Unpin
+impl<L> core::marker::UnsafeUnpin for sc_engine::sc::ScWorkspace<L> where core::marker::PhantomData<fn() -> L>: core::marker::UnsafeUnpin
+impl<L> core::panic::unwind_safe::RefUnwindSafe for sc_engine::sc::ScWorkspace<L> where core::marker::PhantomData<fn() -> L>: core::panic::unwind_safe::RefUnwindSafe
+impl<L> core::panic::unwind_safe::UnwindSafe for sc_engine::sc::ScWorkspace<L> where core::marker::PhantomData<fn() -> L>: core::panic::unwind_safe::UnwindSafe
+pub fn sc_engine::sc::decode_batch_into<L: softmetric::llr::repr::Llr>(&sc_engine::sc::ScDecoder<'_>, &[L], &mut [sc_engine::sc::ScWorkspace<L>], &mut [u8], &mut [core::result::Result<sc_engine::DecodeReport, sc_engine::Error>])
+pub fn sc_engine::sc::decode_batch_par_into<L: softmetric::llr::repr::Llr + core::marker::Sync>(&sc_engine::sc::ScDecoder<'_>, &[L], &mut [sc_engine::sc::ScWorkspace<L>], &mut [u8], &mut [core::result::Result<sc_engine::DecodeReport, sc_engine::Error>])
+pub mod sc_engine::scl
+pub struct sc_engine::scl::Candidate<'a>
+pub sc_engine::scl::Candidate::path_metric: sc_engine::PathMetric
+pub sc_engine::scl::Candidate::u_hat: &'a [u8]
+pub sc_engine::scl::Candidate::x_hat: &'a [u8]
+impl<'a> core::clone::Clone for sc_engine::scl::Candidate<'a>
+pub fn sc_engine::scl::Candidate<'a>::clone(&self) -> Self
+impl<'a> core::cmp::PartialEq for sc_engine::scl::Candidate<'a>
+pub fn sc_engine::scl::Candidate<'a>::eq(&self, &Self) -> bool
+impl<'a> core::fmt::Debug for sc_engine::scl::Candidate<'a>
+pub fn sc_engine::scl::Candidate<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for sc_engine::scl::Candidate<'a>
+impl<'a> core::marker::StructuralPartialEq for sc_engine::scl::Candidate<'a>
+impl<'a> core::marker::Freeze for sc_engine::scl::Candidate<'a>
+impl<'a> core::marker::Send for sc_engine::scl::Candidate<'a>
+impl<'a> core::marker::Sync for sc_engine::scl::Candidate<'a>
+impl<'a> core::marker::Unpin for sc_engine::scl::Candidate<'a>
+impl<'a> core::marker::UnsafeUnpin for sc_engine::scl::Candidate<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for sc_engine::scl::Candidate<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for sc_engine::scl::Candidate<'a>
+pub struct sc_engine::scl::Candidates<'a>
+impl core::iter::traits::double_ended::DoubleEndedIterator for sc_engine::scl::Candidates<'_>
+pub fn sc_engine::scl::Candidates<'_>::next_back(&mut self) -> core::option::Option<Self::Item>
+impl core::iter::traits::exact_size::ExactSizeIterator for sc_engine::scl::Candidates<'_>
+pub fn sc_engine::scl::Candidates<'_>::len(&self) -> usize
+impl core::iter::traits::marker::FusedIterator for sc_engine::scl::Candidates<'_>
+impl<'a> core::clone::Clone for sc_engine::scl::Candidates<'a>
+pub fn sc_engine::scl::Candidates<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for sc_engine::scl::Candidates<'a>
+pub fn sc_engine::scl::Candidates<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::iter::traits::iterator::Iterator for sc_engine::scl::Candidates<'a>
+pub type sc_engine::scl::Candidates<'a>::Item = sc_engine::scl::Candidate<'a>
+pub fn sc_engine::scl::Candidates<'a>::next(&mut self) -> core::option::Option<Self::Item>
+pub fn sc_engine::scl::Candidates<'a>::size_hint(&self) -> (usize, core::option::Option<usize>)
+impl<'a> core::marker::Freeze for sc_engine::scl::Candidates<'a>
+impl<'a> core::marker::Send for sc_engine::scl::Candidates<'a>
+impl<'a> core::marker::Sync for sc_engine::scl::Candidates<'a>
+impl<'a> core::marker::Unpin for sc_engine::scl::Candidates<'a>
+impl<'a> core::marker::UnsafeUnpin for sc_engine::scl::Candidates<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for sc_engine::scl::Candidates<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for sc_engine::scl::Candidates<'a>
+pub struct sc_engine::scl::SclDecoder<'t>
+impl<'t> sc_engine::scl::SclDecoder<'t>
+pub fn sc_engine::scl::SclDecoder<'t>::decode_into<L: softmetric::llr::repr::Llr>(&self, &[L], &mut sc_engine::scl::SclWorkspace<L>, &mut [u8]) -> core::result::Result<sc_engine::DecodeReport, sc_engine::Error>
+pub fn sc_engine::scl::SclDecoder<'t>::decode_with_into<L: softmetric::llr::repr::Llr>(&self, &[L], &mut sc_engine::scl::SclWorkspace<L>, &mut [u8], impl core::ops::function::FnMut(sc_engine::scl::Candidate<'_>) -> bool) -> core::result::Result<core::option::Option<sc_engine::DecodeReport>, sc_engine::Error>
+pub const fn sc_engine::scl::SclDecoder<'t>::list_size(&self) -> usize
+pub const fn sc_engine::scl::SclDecoder<'t>::new(&'t sc_engine::tree::PolarTree, usize, sc_engine::Rule, sc_engine::Traversal) -> core::result::Result<Self, sc_engine::Error>
+pub const fn sc_engine::scl::SclDecoder<'t>::rule(&self) -> sc_engine::Rule
+pub const fn sc_engine::scl::SclDecoder<'t>::traversal(&self) -> sc_engine::Traversal
+pub const fn sc_engine::scl::SclDecoder<'t>::tree(&self) -> &'t sc_engine::tree::PolarTree
+pub fn sc_engine::scl::SclDecoder<'t>::workspace<L: softmetric::llr::repr::Llr>(&self) -> core::result::Result<sc_engine::scl::SclWorkspace<L>, sc_engine::Error>
+impl<'t> core::clone::Clone for sc_engine::scl::SclDecoder<'t>
+pub fn sc_engine::scl::SclDecoder<'t>::clone(&self) -> Self
+impl<'t> core::cmp::Eq for sc_engine::scl::SclDecoder<'t>
+impl<'t> core::cmp::PartialEq for sc_engine::scl::SclDecoder<'t>
+pub fn sc_engine::scl::SclDecoder<'t>::eq(&self, &Self) -> bool
+impl<'t> core::fmt::Debug for sc_engine::scl::SclDecoder<'t>
+pub fn sc_engine::scl::SclDecoder<'t>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'t> core::marker::Copy for sc_engine::scl::SclDecoder<'t>
+impl<'t> core::marker::StructuralPartialEq for sc_engine::scl::SclDecoder<'t>
+impl<'t> core::marker::Freeze for sc_engine::scl::SclDecoder<'t>
+impl<'t> core::marker::Send for sc_engine::scl::SclDecoder<'t>
+impl<'t> core::marker::Sync for sc_engine::scl::SclDecoder<'t>
+impl<'t> core::marker::Unpin for sc_engine::scl::SclDecoder<'t>
+impl<'t> core::marker::UnsafeUnpin for sc_engine::scl::SclDecoder<'t>
+impl<'t> core::panic::unwind_safe::RefUnwindSafe for sc_engine::scl::SclDecoder<'t>
+impl<'t> core::panic::unwind_safe::UnwindSafe for sc_engine::scl::SclDecoder<'t>
+pub struct sc_engine::scl::SclWorkspace<L: softmetric::llr::repr::Llr>
+impl<L: softmetric::llr::repr::Llr> sc_engine::scl::SclWorkspace<L>
+pub fn sc_engine::scl::SclWorkspace<L>::candidates(&self) -> sc_engine::scl::Candidates<'_>
+pub fn sc_engine::scl::SclWorkspace<L>::select<'a>(&'a self, impl core::ops::function::FnMut(sc_engine::scl::Candidate<'a>) -> bool) -> core::option::Option<sc_engine::scl::Candidate<'a>>
+impl<L: core::fmt::Debug + softmetric::llr::repr::Llr> core::fmt::Debug for sc_engine::scl::SclWorkspace<L>
+pub fn sc_engine::scl::SclWorkspace<L>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<L> core::marker::Freeze for sc_engine::scl::SclWorkspace<L> where core::marker::PhantomData<fn() -> L>: core::marker::Freeze
+impl<L> core::marker::Send for sc_engine::scl::SclWorkspace<L> where core::marker::PhantomData<fn() -> L>: core::marker::Send
+impl<L> core::marker::Sync for sc_engine::scl::SclWorkspace<L> where core::marker::PhantomData<fn() -> L>: core::marker::Sync
+impl<L> core::marker::Unpin for sc_engine::scl::SclWorkspace<L> where core::marker::PhantomData<fn() -> L>: core::marker::Unpin
+impl<L> core::marker::UnsafeUnpin for sc_engine::scl::SclWorkspace<L> where core::marker::PhantomData<fn() -> L>: core::marker::UnsafeUnpin
+impl<L> core::panic::unwind_safe::RefUnwindSafe for sc_engine::scl::SclWorkspace<L> where core::marker::PhantomData<fn() -> L>: core::panic::unwind_safe::RefUnwindSafe
+impl<L> core::panic::unwind_safe::UnwindSafe for sc_engine::scl::SclWorkspace<L> where core::marker::PhantomData<fn() -> L>: core::panic::unwind_safe::UnwindSafe
+pub fn sc_engine::scl::decode_batch_into<L: softmetric::llr::repr::Llr>(&sc_engine::scl::SclDecoder<'_>, &[L], &mut sc_engine::scl::SclWorkspace<L>, &mut [u8], &mut [core::result::Result<sc_engine::DecodeReport, sc_engine::Error>])
+pub fn sc_engine::scl::decode_batch_par_into<L: softmetric::llr::repr::Llr + core::marker::Sync>(&sc_engine::scl::SclDecoder<'_>, &[L], &mut [u8], &mut [core::result::Result<sc_engine::DecodeReport, sc_engine::Error>]) -> core::result::Result<(), sc_engine::Error>
+pub mod sc_engine::tree
+pub enum sc_engine::tree::FrozenSpec<'a>
+pub sc_engine::tree::FrozenSpec::Affine
+pub sc_engine::tree::FrozenSpec::Affine::constant: bool
+pub sc_engine::tree::FrozenSpec::Affine::dependencies: &'a [usize]
+pub sc_engine::tree::FrozenSpec::Free
+pub sc_engine::tree::FrozenSpec::FrozenOne
+pub sc_engine::tree::FrozenSpec::FrozenZero
+impl<'a> core::clone::Clone for sc_engine::tree::FrozenSpec<'a>
+pub fn sc_engine::tree::FrozenSpec<'a>::clone(&self) -> Self
+impl<'a> core::cmp::Eq for sc_engine::tree::FrozenSpec<'a>
+impl<'a> core::cmp::PartialEq for sc_engine::tree::FrozenSpec<'a>
+pub fn sc_engine::tree::FrozenSpec<'a>::eq(&self, &Self) -> bool
+impl<'a> core::fmt::Debug for sc_engine::tree::FrozenSpec<'a>
+pub fn sc_engine::tree::FrozenSpec<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for sc_engine::tree::FrozenSpec<'a>
+impl<'a> core::marker::StructuralPartialEq for sc_engine::tree::FrozenSpec<'a>
+impl<'a> core::marker::Freeze for sc_engine::tree::FrozenSpec<'a>
+impl<'a> core::marker::Send for sc_engine::tree::FrozenSpec<'a>
+impl<'a> core::marker::Sync for sc_engine::tree::FrozenSpec<'a>
+impl<'a> core::marker::Unpin for sc_engine::tree::FrozenSpec<'a>
+impl<'a> core::marker::UnsafeUnpin for sc_engine::tree::FrozenSpec<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for sc_engine::tree::FrozenSpec<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for sc_engine::tree::FrozenSpec<'a>
+pub struct sc_engine::tree::PolarTree
+impl sc_engine::tree::PolarTree
+pub const fn sc_engine::tree::PolarTree::dynamic_count(&self) -> usize
+pub const fn sc_engine::tree::PolarTree::free_count(&self) -> usize
+pub const fn sc_engine::tree::PolarTree::has_dynamic(&self) -> bool
+pub const fn sc_engine::tree::PolarTree::is_empty(&self) -> bool
+pub const fn sc_engine::tree::PolarTree::len(&self) -> usize
+pub fn sc_engine::tree::PolarTree::new(&[sc_engine::tree::FrozenSpec<'_>]) -> core::result::Result<Self, sc_engine::Error>
+pub const fn sc_engine::tree::PolarTree::stages(&self) -> u32
+impl core::clone::Clone for sc_engine::tree::PolarTree
+pub fn sc_engine::tree::PolarTree::clone(&self) -> Self
+impl core::cmp::Eq for sc_engine::tree::PolarTree
+impl core::cmp::PartialEq for sc_engine::tree::PolarTree
+pub fn sc_engine::tree::PolarTree::eq(&self, &Self) -> bool
+impl core::fmt::Debug for sc_engine::tree::PolarTree
+pub fn sc_engine::tree::PolarTree::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for sc_engine::tree::PolarTree
+impl core::marker::Freeze for sc_engine::tree::PolarTree
+impl core::marker::Send for sc_engine::tree::PolarTree
+impl core::marker::Sync for sc_engine::tree::PolarTree
+impl core::marker::Unpin for sc_engine::tree::PolarTree
+impl core::marker::UnsafeUnpin for sc_engine::tree::PolarTree
+impl core::panic::unwind_safe::RefUnwindSafe for sc_engine::tree::PolarTree
+impl core::panic::unwind_safe::UnwindSafe for sc_engine::tree::PolarTree
+pub fn sc_engine::tree::polar_transform_in_place(&mut [u8])
+#[non_exhaustive] pub enum sc_engine::Error
+pub sc_engine::Error::DuplicateDependency
+pub sc_engine::Error::DuplicateDependency::dependency: usize
+pub sc_engine::Error::DuplicateDependency::target: usize
+pub sc_engine::Error::EmptySupport
+pub sc_engine::Error::EmptySupport::bit: usize
+pub sc_engine::Error::GeometryOverflow
+pub sc_engine::Error::GeometryOverflow::count: usize
+pub sc_engine::Error::GeometryOverflow::factor: usize
+pub sc_engine::Error::InvalidLength
+pub sc_engine::Error::InvalidLength::len: usize
+pub sc_engine::Error::InvalidListSize
+pub sc_engine::Error::InvalidListSize::size: usize
+pub sc_engine::Error::NonCausalDependency
+pub sc_engine::Error::NonCausalDependency::dependency: usize
+pub sc_engine::Error::NonCausalDependency::target: usize
+pub sc_engine::Error::ReserveFailed
+pub sc_engine::Error::ReserveFailed::bytes: usize
+pub sc_engine::Error::UnsupportedRule
+impl core::clone::Clone for sc_engine::Error
+pub fn sc_engine::Error::clone(&self) -> Self
+impl core::cmp::Eq for sc_engine::Error
+impl core::cmp::PartialEq for sc_engine::Error
+pub fn sc_engine::Error::eq(&self, &Self) -> bool
+impl core::error::Error for sc_engine::Error
+impl core::fmt::Debug for sc_engine::Error
+pub fn sc_engine::Error::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for sc_engine::Error
+pub fn sc_engine::Error::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for sc_engine::Error
+impl core::marker::Freeze for sc_engine::Error
+impl core::marker::Send for sc_engine::Error
+impl core::marker::Sync for sc_engine::Error
+impl core::marker::Unpin for sc_engine::Error
+impl core::marker::UnsafeUnpin for sc_engine::Error
+impl core::panic::unwind_safe::RefUnwindSafe for sc_engine::Error
+impl core::panic::unwind_safe::UnwindSafe for sc_engine::Error
+pub enum sc_engine::PathMetric
+pub sc_engine::PathMetric::Integer(u64)
+pub sc_engine::PathMetric::Real(f64)
+impl sc_engine::PathMetric
+pub const fn sc_engine::PathMetric::as_f64(&self) -> f64
+impl core::clone::Clone for sc_engine::PathMetric
+pub fn sc_engine::PathMetric::clone(&self) -> Self
+impl core::cmp::PartialEq for sc_engine::PathMetric
+pub fn sc_engine::PathMetric::eq(&self, &Self) -> bool
+impl core::fmt::Debug for sc_engine::PathMetric
+pub fn sc_engine::PathMetric::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for sc_engine::PathMetric
+impl core::marker::StructuralPartialEq for sc_engine::PathMetric
+impl core::marker::Freeze for sc_engine::PathMetric
+impl core::marker::Send for sc_engine::PathMetric
+impl core::marker::Sync for sc_engine::PathMetric
+impl core::marker::Unpin for sc_engine::PathMetric
+impl core::marker::UnsafeUnpin for sc_engine::PathMetric
+impl core::panic::unwind_safe::RefUnwindSafe for sc_engine::PathMetric
+impl core::panic::unwind_safe::UnwindSafe for sc_engine::PathMetric
+#[non_exhaustive] pub enum sc_engine::Rule
+pub sc_engine::Rule::Exact
+pub sc_engine::Rule::MinSum
+impl core::clone::Clone for sc_engine::Rule
+pub fn sc_engine::Rule::clone(&self) -> Self
+impl core::cmp::Eq for sc_engine::Rule
+impl core::cmp::PartialEq for sc_engine::Rule
+pub fn sc_engine::Rule::eq(&self, &Self) -> bool
+impl core::fmt::Debug for sc_engine::Rule
+pub fn sc_engine::Rule::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for sc_engine::Rule
+impl core::marker::StructuralPartialEq for sc_engine::Rule
+impl core::marker::Freeze for sc_engine::Rule
+impl core::marker::Send for sc_engine::Rule
+impl core::marker::Sync for sc_engine::Rule
+impl core::marker::Unpin for sc_engine::Rule
+impl core::marker::UnsafeUnpin for sc_engine::Rule
+impl core::panic::unwind_safe::RefUnwindSafe for sc_engine::Rule
+impl core::panic::unwind_safe::UnwindSafe for sc_engine::Rule
+#[non_exhaustive] pub enum sc_engine::Traversal
+pub sc_engine::Traversal::Canonical
+pub sc_engine::Traversal::Fast
+impl core::clone::Clone for sc_engine::Traversal
+pub fn sc_engine::Traversal::clone(&self) -> Self
+impl core::cmp::Eq for sc_engine::Traversal
+impl core::cmp::PartialEq for sc_engine::Traversal
+pub fn sc_engine::Traversal::eq(&self, &Self) -> bool
+impl core::fmt::Debug for sc_engine::Traversal
+pub fn sc_engine::Traversal::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for sc_engine::Traversal
+impl core::marker::StructuralPartialEq for sc_engine::Traversal
+impl core::marker::Freeze for sc_engine::Traversal
+impl core::marker::Send for sc_engine::Traversal
+impl core::marker::Sync for sc_engine::Traversal
+impl core::marker::Unpin for sc_engine::Traversal
+impl core::marker::UnsafeUnpin for sc_engine::Traversal
+impl core::panic::unwind_safe::RefUnwindSafe for sc_engine::Traversal
+impl core::panic::unwind_safe::UnwindSafe for sc_engine::Traversal
+pub struct sc_engine::DecodeReport
+pub sc_engine::DecodeReport::path_metric: sc_engine::PathMetric
+pub sc_engine::DecodeReport::selected_rank: usize
+pub sc_engine::DecodeReport::surviving_paths: usize
+impl core::clone::Clone for sc_engine::DecodeReport
+pub fn sc_engine::DecodeReport::clone(&self) -> Self
+impl core::cmp::PartialEq for sc_engine::DecodeReport
+pub fn sc_engine::DecodeReport::eq(&self, &Self) -> bool
+impl core::fmt::Debug for sc_engine::DecodeReport
+pub fn sc_engine::DecodeReport::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for sc_engine::DecodeReport
+impl core::marker::StructuralPartialEq for sc_engine::DecodeReport
+impl core::marker::Freeze for sc_engine::DecodeReport
+impl core::marker::Send for sc_engine::DecodeReport
+impl core::marker::Sync for sc_engine::DecodeReport
+impl core::marker::Unpin for sc_engine::DecodeReport
+impl core::marker::UnsafeUnpin for sc_engine::DecodeReport
+impl core::panic::unwind_safe::RefUnwindSafe for sc_engine::DecodeReport
+impl core::panic::unwind_safe::UnwindSafe for sc_engine::DecodeReport

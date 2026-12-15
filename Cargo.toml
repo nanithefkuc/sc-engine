@@ -1,0 +1,59 @@
+[package]
+name = "sc-engine"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+license = "MIT"
+repository = "https://github.com/nanithefkuc/sc-engine"
+readme = "README.md"
+description = "Successive-cancellation (SC) and list (SCL / Fast-SSCL) decoding engine for binary polar transforms"
+keywords = ["polar", "fec", "error-correction", "scl", "simd"]
+categories = ["algorithms", "mathematics", "no-std"]
+include = [
+    "/src/**",
+    "/tests/**",
+    "/benches/*.rs",
+    "/examples/**",
+    "/README.md",
+    "/LICENSE",
+    "/CHANGELOG.md",
+    "/BENCHMARKS.md",
+]
+
+[dependencies]
+softmetric = { version = "=0.1.0", default-features = false }
+simdispatch = { version = "=0.2.1", default-features = false }
+archmage = { version = "=0.9.33", optional = true }
+rayon = { version = "1", optional = true }
+
+[dev-dependencies]
+wchannel = { git = "https://github.com/nanithefkuc/wchannel", tag = "v0.2.0" }
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+criterion = { version = "=0.8.2", default-features = false, features = ["cargo_bench_support"] }
+
+[features]
+default = ["std", "simd"]
+std = ["softmetric/std", "simdispatch/std"]
+simd = ["std", "dep:archmage", "softmetric/simd"]
+simd512 = ["simd", "softmetric/simd512", "simdispatch/avx512", "archmage/avx512"]
+parallel = ["std", "dep:rayon"]
+internals = []
+
+[[bench]]
+name = "decode"
+harness = false
+required-features = ["std", "simd"]
+
+[profile.bench]
+lto = "thin"
+codegen-units = 1
+
+[profile.test]
+opt-level = 1
+lto = "off"
+debug = "line-tables-only"
+
+[package.metadata.docs.rs]
+features = ["simd512", "parallel"]
+rustdoc-args = ["--cfg", "docsrs"]

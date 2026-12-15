@@ -1,0 +1,42 @@
+[package]
+name = "sc-engine-compare"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.93"
+publish = false
+license = "MIT"
+description = "Permissive competitor comparison harness and public-API baseline suite for sc-engine"
+
+[workspace]
+
+[dependencies]
+sc-engine = { path = "../..", features = ["std", "simd", "simd512", "parallel"] }
+softmetric = "=0.1.0"
+wchannel = { git = "https://github.com/nanithefkuc/wchannel", tag = "v0.2.0" }
+
+# Strictly permissive (MIT / Apache-2.0) competitors only.
+syndrome = "=0.6.1"
+polar_codec = "=0.2.4"
+comnum-fec = "=0.3.1"
+rayon = "1"
+
+[dev-dependencies]
+criterion = { version = "=0.8.2", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "compare"
+harness = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[profile.bench]
+lto = "thin"
+codegen-units = 1
+
+[profile.test]
+# Upstream `polar_codec = "=0.2.4"` (`decoder_scl.rs:1004`, `delete_path`) decrements
+# `flat_n_array_ref_s` past `0` under debug overflow checks on Fast-SSCL `Spc` pruning;
+# `sc-engine` itself runs its own workspace tests with full overflow checks enabled.
+overflow-checks = false
