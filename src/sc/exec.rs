@@ -4,8 +4,9 @@ use super::workspace::ScWorkspace;
 use crate::arith::{I32_NEG_INF, I32_POS_INF, ingest_f32, ingest_i32};
 use crate::kernel::{
     f_exact_into, f_min_sum_f32, f_min_sum_i32, g_f32_exact, g_f32_finite, g_f32_sentinel,
-    g_i32_finite, g_i32_sentinel, hard_parity_min_i32, rate0_cost_f32_finite,
-    rate0_cost_i32_finite, rep_costs_f32_finite, rep_costs_i32_finite, xor_assign_u8,
+    g_i32_finite, g_i32_sentinel, g_zero_f32_finite, g_zero_i32_finite, hard_parity_min_i32,
+    rate0_cost_f32_finite, rate0_cost_i32_finite, rate0_zero_f_cost_and_g_zero_f32,
+    rate0_zero_f_cost_and_g_zero_i32, rep_costs_f32_finite, rep_costs_i32_finite, xor_assign_u8,
 };
 use crate::math::softplus_neg_f64;
 use crate::tree::{LeafKind, NodeKind, PolarTree, polar_transform_validated};
@@ -144,10 +145,13 @@ impl ExecCtx<'_, u64> {
         f_min_sum_i32(a, b, &mut child_alpha_all[half..size]);
         self.canonical_i32(node_id * 2, offset, half, child_alpha_all, beta_left)?;
 
+        let zero_left = !self.has_sentinels && self.tree.node(node_id * 2).is_all_zero_beta();
         if self.has_sentinels {
             if g_i32_sentinel(a, b, beta_left, &mut child_alpha_all[half..size]).is_err() {
                 return Err(Error::EmptySupport { bit: offset + half });
             }
+        } else if zero_left {
+            g_zero_i32_finite(a, b, &mut child_alpha_all[half..size]);
         } else {
             g_i32_finite(a, b, beta_left, &mut child_alpha_all[half..size]);
         }
@@ -159,7 +163,11 @@ impl ExecCtx<'_, u64> {
             child_alpha_all,
             beta_right,
         )?;
-        xor_assign_u8(beta_left, beta_right);
+        if zero_left {
+            beta_left.copy_from_slice(beta_right);
+        } else {
+            xor_assign_u8(beta_left, beta_right);
+        }
         Ok(())
     }
 
@@ -184,7 +192,7 @@ impl ExecCtx<'_, u64> {
                 if res.min1 == 0 {
                     return self.canonical_i32(node_id, offset, size, alpha, out_beta);
                 }
-                maybe_update_u(node.needs_u_update, self.u_buf, offset, out_beta);
+                maybe_update_u(node.needs_u_update(), self.u_buf, offset, out_beta);
                 Ok(())
             }
             NodeKind::Spc { parity } => {
@@ -201,7 +209,7 @@ impl ExecCtx<'_, u64> {
                     out_beta[res.index] ^= 1;
                     *self.pm += u64::from(res.min1.unsigned_abs());
                 }
-                maybe_update_u(node.needs_u_update, self.u_buf, offset, out_beta);
+                maybe_update_u(node.needs_u_update(), self.u_buf, offset, out_beta);
                 Ok(())
             }
             NodeKind::Internal => {
@@ -209,17 +217,42 @@ impl ExecCtx<'_, u64> {
                     return self.canonical_i32(node_id, offset, size, alpha, out_beta);
                 }
                 let half = size >> 1;
+                let left_id = node_id * 2;
+                let left_node = self.tree.node(left_id);
                 let (child_alpha_all, parent_alpha) = alpha.split_at_mut(size);
                 let (a, b) = parent_alpha.split_at(half);
                 let (beta_left, beta_right) = out_beta.split_at_mut(half);
 
-                f_min_sum_i32(a, b, &mut child_alpha_all[half..size]);
-                self.fast_i32(node_id * 2, offset, half, child_alpha_all, beta_left)?;
+                if !self.has_sentinels
+                    && left_node.kind == NodeKind::Rate0
+                    && left_node.is_all_zero_beta()
+                {
+                    *self.pm +=
+                        rate0_zero_f_cost_and_g_zero_i32(a, b, &mut child_alpha_all[half..size]);
+                    if left_node.needs_u_update() {
+                        self.u_buf[offset..offset + half].fill(0);
+                    }
+                    self.fast_i32(
+                        node_id * 2 + 1,
+                        offset + half,
+                        half,
+                        child_alpha_all,
+                        beta_right,
+                    )?;
+                    beta_left.copy_from_slice(beta_right);
+                    return Ok(());
+                }
 
+                f_min_sum_i32(a, b, &mut child_alpha_all[half..size]);
+                self.fast_i32(left_id, offset, half, child_alpha_all, beta_left)?;
+
+                let zero_left = !self.has_sentinels && left_node.is_all_zero_beta();
                 if self.has_sentinels {
                     if g_i32_sentinel(a, b, beta_left, &mut child_alpha_all[half..size]).is_err() {
                         return Err(Error::EmptySupport { bit: offset + half });
                     }
+                } else if zero_left {
+                    g_zero_i32_finite(a, b, &mut child_alpha_all[half..size]);
                 } else {
                     g_i32_finite(a, b, beta_left, &mut child_alpha_all[half..size]);
                 }
@@ -231,7 +264,11 @@ impl ExecCtx<'_, u64> {
                     child_alpha_all,
                     beta_right,
                 )?;
-                xor_assign_u8(beta_left, beta_right);
+                if zero_left {
+                    beta_left.copy_from_slice(beta_right);
+                } else {
+                    xor_assign_u8(beta_left, beta_right);
+                }
                 Ok(())
             }
         }
@@ -265,7 +302,7 @@ impl ExecCtx<'_, u64> {
             *self.pm += rate0_cost_i32_finite(parent_alpha, beta_c);
         }
         out_beta.copy_from_slice(beta_c);
-        maybe_update_u(node.needs_u_update, self.u_buf, offset, out_beta);
+        maybe_update_u(node.needs_u_update(), self.u_buf, offset, out_beta);
         Ok(())
     }
 
@@ -312,7 +349,7 @@ impl ExecCtx<'_, u64> {
         };
         *self.pm += cost;
         write_rep_beta(out_beta, beta0, flip);
-        maybe_update_u(node.needs_u_update, self.u_buf, offset, out_beta);
+        maybe_update_u(node.needs_u_update(), self.u_buf, offset, out_beta);
         Ok(())
     }
 }
@@ -361,10 +398,15 @@ impl ExecCtx<'_, f64> {
         }
         self.canonical_f32::<EXACT>(node_id * 2, offset, half, child_alpha_all, beta_left)?;
 
+        let zero_left =
+            !EXACT && !self.has_sentinels && self.tree.node(node_id * 2).is_all_zero_beta();
         let g_res = if EXACT {
             g_f32_exact(a, b, beta_left, &mut child_alpha_all[half..size])
         } else if self.has_sentinels {
             g_f32_sentinel(a, b, beta_left, &mut child_alpha_all[half..size])
+        } else if zero_left {
+            g_zero_f32_finite(a, b, &mut child_alpha_all[half..size]);
+            Ok(())
         } else {
             g_f32_finite(a, b, beta_left, &mut child_alpha_all[half..size]);
             Ok(())
@@ -380,7 +422,11 @@ impl ExecCtx<'_, f64> {
             child_alpha_all,
             beta_right,
         )?;
-        xor_assign_u8(beta_left, beta_right);
+        if zero_left {
+            beta_left.copy_from_slice(beta_right);
+        } else {
+            xor_assign_u8(beta_left, beta_right);
+        }
         Ok(())
     }
 
@@ -407,7 +453,7 @@ impl ExecCtx<'_, f64> {
                     }
                     *out = u8::from(v < 0.0);
                 }
-                maybe_update_u(node.needs_u_update, self.u_buf, offset, out_beta);
+                maybe_update_u(node.needs_u_update(), self.u_buf, offset, out_beta);
                 Ok(())
             }
             NodeKind::Spc { parity } => {
@@ -424,7 +470,7 @@ impl ExecCtx<'_, f64> {
                     out_beta[index] ^= 1;
                     *self.pm += f64::from(min1);
                 }
-                maybe_update_u(node.needs_u_update, self.u_buf, offset, out_beta);
+                maybe_update_u(node.needs_u_update(), self.u_buf, offset, out_beta);
                 Ok(())
             }
             NodeKind::Internal => {
@@ -432,17 +478,42 @@ impl ExecCtx<'_, f64> {
                     return self.canonical_f32::<false>(node_id, offset, size, alpha, out_beta);
                 }
                 let half = size >> 1;
+                let left_id = node_id * 2;
+                let left_node = self.tree.node(left_id);
                 let (child_alpha_all, parent_alpha) = alpha.split_at_mut(size);
                 let (a, b) = parent_alpha.split_at(half);
                 let (beta_left, beta_right) = out_beta.split_at_mut(half);
 
-                f_min_sum_f32(a, b, &mut child_alpha_all[half..size]);
-                self.fast_f32_min_sum(node_id * 2, offset, half, child_alpha_all, beta_left)?;
+                if !self.has_sentinels
+                    && left_node.kind == NodeKind::Rate0
+                    && left_node.is_all_zero_beta()
+                {
+                    *self.pm +=
+                        rate0_zero_f_cost_and_g_zero_f32(a, b, &mut child_alpha_all[half..size]);
+                    if left_node.needs_u_update() {
+                        self.u_buf[offset..offset + half].fill(0);
+                    }
+                    self.fast_f32_min_sum(
+                        node_id * 2 + 1,
+                        offset + half,
+                        half,
+                        child_alpha_all,
+                        beta_right,
+                    )?;
+                    beta_left.copy_from_slice(beta_right);
+                    return Ok(());
+                }
 
+                f_min_sum_f32(a, b, &mut child_alpha_all[half..size]);
+                self.fast_f32_min_sum(left_id, offset, half, child_alpha_all, beta_left)?;
+
+                let zero_left = !self.has_sentinels && left_node.is_all_zero_beta();
                 if self.has_sentinels {
                     if g_f32_sentinel(a, b, beta_left, &mut child_alpha_all[half..size]).is_err() {
                         return Err(Error::EmptySupport { bit: offset + half });
                     }
+                } else if zero_left {
+                    g_zero_f32_finite(a, b, &mut child_alpha_all[half..size]);
                 } else {
                     g_f32_finite(a, b, beta_left, &mut child_alpha_all[half..size]);
                 }
@@ -454,7 +525,11 @@ impl ExecCtx<'_, f64> {
                     child_alpha_all,
                     beta_right,
                 )?;
-                xor_assign_u8(beta_left, beta_right);
+                if zero_left {
+                    beta_left.copy_from_slice(beta_right);
+                } else {
+                    xor_assign_u8(beta_left, beta_right);
+                }
                 Ok(())
             }
         }
@@ -488,7 +563,7 @@ impl ExecCtx<'_, f64> {
             *self.pm += rate0_cost_f32_finite(parent_alpha, beta_c);
         }
         out_beta.copy_from_slice(beta_c);
-        maybe_update_u(node.needs_u_update, self.u_buf, offset, out_beta);
+        maybe_update_u(node.needs_u_update(), self.u_buf, offset, out_beta);
         Ok(())
     }
 
@@ -535,7 +610,7 @@ impl ExecCtx<'_, f64> {
         };
         *self.pm += cost;
         write_rep_beta(out_beta, beta0, flip);
-        maybe_update_u(node.needs_u_update, self.u_buf, offset, out_beta);
+        maybe_update_u(node.needs_u_update(), self.u_buf, offset, out_beta);
         Ok(())
     }
 }

@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `sc_engine::tree`: packed `CompiledNode` boolean flags into `flags: u8` with
+  precomputed zero-`beta0` `Rep` propagation (`is_zero_rep_beta0`), and added
+  inline `u64` SWAR butterfly stages in `polar_transform_in_place` so transforms
+  up to length `64` run inline without kernel dispatch overhead.
+- `sc_engine::sc`: fused `Rate0` all-zero left subtrees (`f_min_sum` cost +
+  `g_zero`) in `Fast` traversal using SIMD kernels for zero-`beta` subtrees.
+- `sc_engine::scl`: replaced `BankTracker` stage tracking with stack-lifetime
+  `alpha`/`beta` bank indexing and split left/right `beta` pools in
+  `SclWorkspace`, added inline SWAR combine XOR helpers and bitmask M6.2 commit
+  bookkeeping for list sizes up to `64`, routed finite `Fast` decoding through a
+  dedicated path with `Rate0` and `Rep` (`zero_beta0`) left shortcuts and
+  batched multi-path SIMD kernels, and added two-stage adaptive flip selection,
+  early certification exit, threshold pruning, `m = 2`/`4` extractors, and
+  bitmask/packed `lex_rank` restoration in `Fast-SSCL`.
+- Safe `archmage` SIMD kernels (`x86_64` `V1`–`V4`): added zero-`beta` `g`,
+  `Rep` cost, fused `Rate0` `f`/`g_zero`, SIMD top-`r` extraction (`r <= 5`),
+  and multi-path batched kernel wrappers with strict ascending `f64` reductions.
+  See [BENCHMARKS.md](BENCHMARKS.md) for updated locked measurements.
+
 ## [0.1.0] - Unreleased
 
 ### Added

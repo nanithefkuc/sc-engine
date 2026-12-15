@@ -482,4 +482,207 @@ mod tests {
         assert_eq!(out_fast, [0xAAu8; 8]);
         assert_eq!(ws_fast.candidates().len(), 0);
     }
+
+    #[test]
+    fn rate0_zero_left_variants_and_fast_list_paths() {
+        // Root Rate0ZeroLeft (exercises Root CopyFrom in combine_zero_left_to_parent).
+        let tree_root_z = PolarTree::new(&[
+            FrozenSpec::FrozenZero,
+            FrozenSpec::FrozenZero,
+            FrozenSpec::FrozenZero,
+            FrozenSpec::FrozenZero,
+            FrozenSpec::Free,
+            FrozenSpec::Free,
+            FrozenSpec::Free,
+            FrozenSpec::Free,
+        ])
+        .unwrap();
+        let ch8_i8 = [3i8, -2, 4, 1, -5, 2, -3, 6];
+        let ch8_i16 = [30i16, -20, 40, 10, -50, 20, -30, 60];
+        let ch8_f32 = [3.0f32, -2.0, 4.0, 1.0, -5.0, 2.0, -3.0, 6.0];
+        for &l in &[1usize, 2, 4, 8] {
+            assert_lists_match(&tree_root_z, l, &ch8_i8, Rule::MinSum);
+            assert_lists_match(&tree_root_z, l, &ch8_i16, Rule::MinSum);
+            assert_lists_match(&tree_root_z, l, &ch8_f32, Rule::MinSum);
+        }
+
+        // Nested Rate0ZeroLeft (exercises ChildSide::Right Fresh in combine_zero_left_to_parent).
+        let tree_nested_z = PolarTree::new(&[
+            FrozenSpec::FrozenZero,
+            FrozenSpec::FrozenZero,
+            FrozenSpec::FrozenZero,
+            FrozenSpec::FrozenZero,
+            FrozenSpec::FrozenZero,
+            FrozenSpec::FrozenZero,
+            FrozenSpec::Free,
+            FrozenSpec::Free,
+        ])
+        .unwrap();
+        for &l in &[1usize, 2, 4] {
+            assert_lists_match(&tree_nested_z, l, &ch8_i8, Rule::MinSum);
+            assert_lists_match(&tree_nested_z, l, &ch8_f32, Rule::MinSum);
+        }
+
+        // Stage-1 dynamic Rate0ZeroLeft:
+        // - N=2 where left has needs_u_update = true (`zero_left` in decode_internal)
+        // - N=4 where right half `[0, Affine]` fires Rate0ZeroLeft at stage 1 on ChildSide::Right
+        let tree_stage1_dyn = PolarTree::new(&[
+            FrozenSpec::FrozenZero,
+            FrozenSpec::Affine {
+                constant: true,
+                dependencies: &[0],
+            },
+        ])
+        .unwrap();
+        for &l in &[1usize, 2, 4] {
+            assert_lists_match(&tree_stage1_dyn, l, &[5i8, -2], Rule::MinSum);
+            assert_lists_match(&tree_stage1_dyn, l, &[5.0f32, -2.0], Rule::MinSum);
+        }
+        let tree_stage1_right_z = PolarTree::new(&[
+            FrozenSpec::FrozenZero,
+            FrozenSpec::Free,
+            FrozenSpec::FrozenZero,
+            FrozenSpec::Affine {
+                constant: false,
+                dependencies: &[1],
+            },
+        ])
+        .unwrap();
+        for &l in &[1usize, 2, 4] {
+            assert_lists_match(&tree_stage1_right_z, l, &[3i8, -1, 4, -2], Rule::MinSum);
+            assert_lists_match(
+                &tree_stage1_right_z,
+                l,
+                &[3.0f32, -1.0, 4.0, -2.0],
+                Rule::MinSum,
+            );
+        }
+
+        // N=16 Spc(16) at L=16 exercises `r > 10` extraction with `list_size <= 16`.
+        let mut spec_spc16 = [FrozenSpec::Free; 16];
+        spec_spc16[0] = FrozenSpec::FrozenZero;
+        let tree_spc16 = PolarTree::new(&spec_spc16).unwrap();
+        let ch16_i8: [i8; 16] = [1, -2, 3, -4, 5, -6, 7, -8, 2, -3, 4, -5, 6, -7, 8, -9];
+        assert_lists_match(&tree_spc16, 16, &ch16_i8, Rule::MinSum);
+
+        // N=32 tree combining Rate0ZeroLeft (Left & Right), Rep, Spc, Rate1, Dynamic Affine,
+        // and list sizes across small (<= 16, r <= 10) and large (> 16, r > 10) regimes.
+        let mut spec32 = [FrozenSpec::Free; 32];
+        for slot in spec32.iter_mut().take(4) {
+            *slot = FrozenSpec::FrozenZero;
+        }
+        // [4..8]: Rep(4)
+        for slot in spec32.iter_mut().take(7).skip(4) {
+            *slot = FrozenSpec::FrozenZero;
+        }
+        // [8..16]: Spc(8)
+        spec32[8] = FrozenSpec::FrozenZero;
+        // [16..20]: Rate0Zero
+        for slot in spec32.iter_mut().take(20).skip(16) {
+            *slot = FrozenSpec::FrozenZero;
+        }
+        // [20..24]: Rate1(4) feeding Dynamic Affine at 24
+        spec32[24] = FrozenSpec::Affine {
+            constant: false,
+            dependencies: &[1, 7, 20, 23],
+        };
+        let tree32 = PolarTree::new(&spec32).unwrap();
+        let ch32_i8: Vec<i8> = (0..32i8)
+            .map(|i| {
+                let s = if i % 3 == 0 { -1 } else { 1 };
+                s * ((i % 9) + 1)
+            })
+            .collect();
+        let ch32_f32: Vec<f32> = ch32_i8.iter().map(|&v| f32::from(v) * 0.5).collect();
+        for &l in &[2usize, 4, 8, 16, 32] {
+            assert_lists_match(&tree32, l, &ch32_i8, Rule::MinSum);
+            assert_lists_match(&tree32, l, &ch32_f32, Rule::MinSum);
+        }
+
+        // Two-stage k0 -> k_full -> canonical fallback coverage at L = 8 for Rate1(16) and SPC(16).
+        let tree_rate1_16 = PolarTree::new(&[FrozenSpec::Free; 16]).unwrap();
+        let ch_k0_direct_i8: [i8; 16] = [
+            1, -2, 3, -4, 30, -31, 32, -33, 34, -35, 36, -37, 38, -39, 40, -41,
+        ];
+        let ch_k0_to_full_i8: [i8; 16] =
+            [1, 1, 1, 1, 5, -6, 7, -8, 30, -31, 32, -33, 34, -35, 36, -37];
+        let ch_fallback_i8: [i8; 16] = [1; 16];
+        for ch_i8 in [&ch_k0_direct_i8, &ch_k0_to_full_i8, &ch_fallback_i8] {
+            let ch_f32: Vec<f32> = ch_i8.iter().map(|&v| f32::from(v)).collect();
+            assert_lists_match(&tree_rate1_16, 8, ch_i8, Rule::MinSum);
+            assert_lists_match(&tree_rate1_16, 8, &ch_f32, Rule::MinSum);
+            assert_lists_match(&tree_spc16, 8, ch_i8, Rule::MinSum);
+            assert_lists_match(&tree_spc16, 8, &ch_f32, Rule::MinSum);
+        }
+
+        // RepLeft zero-beta0 and non-zero-beta0 shortcuts at N=16 feeding Rate1(8) and SPC(8).
+        for zero_beta0 in [true, false] {
+            for spc_right in [false, true] {
+                let mut spec_rep_left = [FrozenSpec::Free; 16];
+                for slot in &mut spec_rep_left[..7] {
+                    *slot = FrozenSpec::FrozenZero;
+                }
+                if !zero_beta0 {
+                    spec_rep_left[0] = FrozenSpec::FrozenOne;
+                }
+                if spc_right {
+                    spec_rep_left[8] = FrozenSpec::FrozenZero;
+                }
+                let tree_rep = PolarTree::new(&spec_rep_left).unwrap();
+                let ch16_f32: Vec<f32> = ch16_i8.iter().map(|&v| f32::from(v) * 0.25).collect();
+                for &l in &[4usize, 8] {
+                    assert_lists_match(&tree_rep, l, &ch16_i8, Rule::MinSum);
+                    assert_lists_match(&tree_rep, l, &ch16_f32, Rule::MinSum);
+                }
+            }
+        }
+
+        // Rate1(2), Rate1(4), SPC(4) extraction plus L = 65 large-list fallback (> 64 paths).
+        let mut spec_small = [FrozenSpec::Free; 16];
+        spec_small[0] = FrozenSpec::FrozenZero;
+        spec_small[1] = FrozenSpec::FrozenZero;
+        spec_small[2] = FrozenSpec::FrozenZero;
+        spec_small[3] = FrozenSpec::FrozenZero;
+        spec_small[4] = FrozenSpec::FrozenZero;
+        spec_small[5] = FrozenSpec::FrozenZero;
+        spec_small[12] = FrozenSpec::FrozenZero;
+        let tree_small = PolarTree::new(&spec_small).unwrap();
+        let ch16_f32: Vec<f32> = ch16_i8.iter().map(|&v| f32::from(v)).collect();
+        for &l in &[2usize, 4, 8] {
+            assert_lists_match(&tree_small, l, &ch16_i8, Rule::MinSum);
+            assert_lists_match(&tree_small, l, &ch16_f32, Rule::MinSum);
+        }
+        assert_lists_match(&tree32, 65, &ch32_i8, Rule::MinSum);
+        assert_lists_match(&tree32, 65, &ch32_f32, Rule::MinSum);
+
+        // N=64, L=65 exercising active > 16 Rep(4) doubling/pruning, zero_left g_zero_batch,
+        // and multi-chunk Rate1(4) paths.
+        let mut spec64 = [FrozenSpec::Free; 64];
+        for slot in &mut spec64[..3] {
+            *slot = FrozenSpec::FrozenZero;
+        }
+        // [8..12]: Rep(4) -> active doubles 32 -> 64
+        for slot in &mut spec64[8..11] {
+            *slot = FrozenSpec::FrozenZero;
+        }
+        // [12..16]: Rep(4) -> active 64*2 > 65 pruning + large commit_fork_survivors
+        for slot in &mut spec64[12..15] {
+            *slot = FrozenSpec::FrozenZero;
+        }
+        // [16..20]: Rate0(4) referenced by Affine at 24 (zero_left with active > 1)
+        for slot in &mut spec64[16..20] {
+            *slot = FrozenSpec::FrozenZero;
+        }
+        spec64[24] = FrozenSpec::Affine {
+            constant: false,
+            dependencies: &[17, 20],
+        };
+        let tree64 = PolarTree::new(&spec64).unwrap();
+        let ch64_i8: Vec<i8> = (0..64i8)
+            .map(|i| if i % 5 == 0 { -1 } else { 1 } * ((i % 7) + 1))
+            .collect();
+        let ch64_f32: Vec<f32> = ch64_i8.iter().map(|&v| f32::from(v) * 0.5).collect();
+        assert_lists_match(&tree64, 65, &ch64_i8, Rule::MinSum);
+        assert_lists_match(&tree64, 65, &ch64_f32, Rule::MinSum);
+    }
 }
