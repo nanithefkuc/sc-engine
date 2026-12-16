@@ -26,6 +26,9 @@ All notable changes to this project are documented here. The format follows
   `Rep` cost, fused `Rate0` `f`/`g_zero`, SIMD top-`r` extraction (`r <= 5`),
   and multi-path batched kernel wrappers with strict ascending `f64` reductions.
   See [BENCHMARKS.md](BENCHMARKS.md) for updated locked measurements.
+- Relaxed dependency requirements in `Cargo.toml` from exact (`=`) pins to
+  SemVer caret floors (with `rayon = "1.12.0"`) and migrated SIMD kernels
+  (`x86_64`, `aarch64`, `wasm32`) to `#[archmage::attune]`.
 
 ## [0.1.0] - Unreleased
 
