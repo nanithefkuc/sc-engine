@@ -1,4 +1,4 @@
-//! Safe `#[archmage::arcane(import_intrinsics)]` AArch64 NEON kernels.
+//! Safe `#[archmage::attune(wrap, import_intrinsics)]` AArch64 NEON kernels.
 
 use super::scalar;
 use crate::arith::HardParityMin;
@@ -8,7 +8,7 @@ const SHIFTS_RIGHT_BYTES: [i32; 4] = [0, -8, -16, -24];
 const SHIFTS_LEFT_BYTES: [i32; 4] = [0, 8, 16, 24];
 
 #[allow(clippy::used_underscore_binding)]
-#[archmage::arcane(import_intrinsics)]
+#[archmage::attune(wrap, import_intrinsics)]
 pub(crate) fn f_min_sum_i32_neon(_token: NeonToken, a: &[i32], b: &[i32], dst: &mut [i32]) {
     let (a_chunks, a_rest) = a.as_chunks::<4>();
     let (b_chunks, b_rest) = b.as_chunks::<4>();
@@ -24,7 +24,7 @@ pub(crate) fn f_min_sum_i32_neon(_token: NeonToken, a: &[i32], b: &[i32], dst: &
 }
 
 #[allow(clippy::used_underscore_binding)]
-#[archmage::arcane(import_intrinsics)]
+#[archmage::attune(wrap, import_intrinsics)]
 pub(crate) fn f_min_sum_f32_neon(_token: NeonToken, a: &[f32], b: &[f32], dst: &mut [f32]) {
     let abs_mask = vdupq_n_u32(0x7fff_ffff);
     let sign_mask = vdupq_n_u32(0x8000_0000);
@@ -47,7 +47,7 @@ pub(crate) fn f_min_sum_f32_neon(_token: NeonToken, a: &[f32], b: &[f32], dst: &
 }
 
 #[allow(clippy::used_underscore_binding)]
-#[archmage::arcane(import_intrinsics)]
+#[archmage::attune(wrap, import_intrinsics)]
 pub(crate) fn g_i32_finite_neon(
     _token: NeonToken,
     a: &[i32],
@@ -76,7 +76,7 @@ pub(crate) fn g_i32_finite_neon(
 }
 
 #[allow(clippy::used_underscore_binding)]
-#[archmage::arcane(import_intrinsics)]
+#[archmage::attune(wrap, import_intrinsics)]
 pub(crate) fn g_f32_finite_neon(
     _token: NeonToken,
     a: &[f32],
@@ -114,7 +114,7 @@ pub(crate) fn g_f32_finite_neon(
 }
 
 #[allow(clippy::used_underscore_binding)]
-#[archmage::arcane(import_intrinsics)]
+#[archmage::attune(wrap, import_intrinsics)]
 pub(crate) fn xor_assign_u8_neon(_token: NeonToken, dst: &mut [u8], src: &[u8]) {
     let (d_chunks, d_rest) = dst.as_chunks_mut::<16>();
     let (s_chunks, s_rest) = src.as_chunks::<16>();
@@ -125,7 +125,7 @@ pub(crate) fn xor_assign_u8_neon(_token: NeonToken, dst: &mut [u8], src: &[u8]) 
 }
 
 #[allow(clippy::used_underscore_binding)]
-#[archmage::arcane(import_intrinsics)]
+#[archmage::attune(wrap, import_intrinsics)]
 pub(crate) fn rate0_cost_i32_finite_neon(_token: NeonToken, llrs: &[i32], beta: &[u8]) -> u64 {
     let shifts = vld1q_s32(&SHIFTS_RIGHT_BYTES);
     let one = vdupq_n_u32(1);
@@ -146,7 +146,7 @@ pub(crate) fn rate0_cost_i32_finite_neon(_token: NeonToken, llrs: &[i32], beta: 
 }
 
 #[allow(clippy::used_underscore_binding)]
-#[archmage::arcane(import_intrinsics)]
+#[archmage::attune(wrap, import_intrinsics)]
 pub(crate) fn rep_costs_i32_finite_neon(
     _token: NeonToken,
     llrs: &[i32],
@@ -175,7 +175,7 @@ pub(crate) fn rep_costs_i32_finite_neon(
 }
 
 #[allow(clippy::used_underscore_binding)]
-#[archmage::arcane(import_intrinsics)]
+#[archmage::attune(wrap, import_intrinsics)]
 pub(crate) fn hard_parity_min_i32_neon(
     _token: NeonToken,
     llrs: &[i32],
