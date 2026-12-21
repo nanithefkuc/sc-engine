@@ -24,7 +24,7 @@ The minimum supported Rust version is `1.93` (edition `2024`).
 
 ```toml
 [dependencies]
-sc-engine = "=0.1.0"
+sc-engine = "0.1.0"
 ```
 
 Setting `default-features = false` selects the `#![no_std]` + `alloc` scalar build.

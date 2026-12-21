@@ -2,7 +2,7 @@
 
 The `sc-engine` library target (`src/lib.rs`) enforces `#![forbid(unsafe_code)]`
 and contains **zero** `unsafe` code: all SIMD kernels (`src/kernel/*.rs`) use
-safe `#[archmage::arcane]` / `#[archmage::rite]` capability tokens over typed
+safe `#[archmage::attune]` capability tokens over typed
 slice chunks (`as_chunks` / `as_chunks_mut`). `benches/decode.rs` and
 `benches/compare/` also enforce `#![forbid(unsafe_code)]`.
 

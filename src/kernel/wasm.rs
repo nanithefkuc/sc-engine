@@ -1,4 +1,4 @@
-//! Safe `#[archmage::arcane(import_intrinsics)]` WebAssembly `simd128` kernels.
+//! Safe `#[archmage::attune(wrap, import_intrinsics)]` WebAssembly `simd128` kernels.
 
 use super::scalar;
 use crate::arith::HardParityMin;
@@ -24,7 +24,7 @@ const MASK4_TO_BYTES: [[u8; 4]; 16] = {
 };
 
 #[allow(clippy::used_underscore_binding)]
-#[archmage::arcane(import_intrinsics)]
+#[archmage::attune(wrap, import_intrinsics)]
 pub(crate) fn f_min_sum_i32_wasm(_token: Wasm128Token, a: &[i32], b: &[i32], dst: &mut [i32]) {
     let (a_chunks, a_rest) = a.as_chunks::<4>();
     let (b_chunks, b_rest) = b.as_chunks::<4>();
@@ -40,7 +40,7 @@ pub(crate) fn f_min_sum_i32_wasm(_token: Wasm128Token, a: &[i32], b: &[i32], dst
 }
 
 #[allow(clippy::used_underscore_binding)]
-#[archmage::arcane(import_intrinsics)]
+#[archmage::attune(wrap, import_intrinsics)]
 pub(crate) fn f_min_sum_f32_wasm(_token: Wasm128Token, a: &[f32], b: &[f32], dst: &mut [f32]) {
     let abs_mask = i32x4_splat(0x7fff_ffff);
     let sign_mask = i32x4_splat(i32::MIN);
@@ -62,7 +62,7 @@ pub(crate) fn f_min_sum_f32_wasm(_token: Wasm128Token, a: &[f32], b: &[f32], dst
 }
 
 #[allow(clippy::used_underscore_binding)]
-#[archmage::arcane(import_intrinsics)]
+#[archmage::attune(wrap, import_intrinsics)]
 pub(crate) fn g_i32_finite_wasm(
     _token: Wasm128Token,
     a: &[i32],
@@ -88,7 +88,7 @@ pub(crate) fn g_i32_finite_wasm(
 }
 
 #[allow(clippy::used_underscore_binding)]
-#[archmage::arcane(import_intrinsics)]
+#[archmage::attune(wrap, import_intrinsics)]
 pub(crate) fn g_f32_finite_wasm(
     _token: Wasm128Token,
     a: &[f32],
@@ -122,7 +122,7 @@ pub(crate) fn g_f32_finite_wasm(
 }
 
 #[allow(clippy::used_underscore_binding)]
-#[archmage::arcane(import_intrinsics)]
+#[archmage::attune(wrap, import_intrinsics)]
 pub(crate) fn xor_assign_u8_wasm(_token: Wasm128Token, dst: &mut [u8], src: &[u8]) {
     let (d_chunks, d_rest) = dst.as_chunks_mut::<16>();
     let (s_chunks, s_rest) = src.as_chunks::<16>();
@@ -133,7 +133,7 @@ pub(crate) fn xor_assign_u8_wasm(_token: Wasm128Token, dst: &mut [u8], src: &[u8
 }
 
 #[allow(clippy::used_underscore_binding)]
-#[archmage::arcane(import_intrinsics)]
+#[archmage::attune(wrap, import_intrinsics)]
 pub(crate) fn rate0_cost_i32_finite_wasm(_token: Wasm128Token, llrs: &[i32], beta: &[u8]) -> u64 {
     let one = i32x4_splat(1);
     let mut acc = i64x2_splat(0);
@@ -158,7 +158,7 @@ pub(crate) fn rate0_cost_i32_finite_wasm(_token: Wasm128Token, llrs: &[i32], bet
 }
 
 #[allow(clippy::used_underscore_binding)]
-#[archmage::arcane(import_intrinsics)]
+#[archmage::attune(wrap, import_intrinsics)]
 pub(crate) fn rep_costs_i32_finite_wasm(
     _token: Wasm128Token,
     llrs: &[i32],
@@ -204,7 +204,7 @@ pub(crate) fn rep_costs_i32_finite_wasm(
 }
 
 #[allow(clippy::used_underscore_binding)]
-#[archmage::arcane(import_intrinsics)]
+#[archmage::attune(wrap, import_intrinsics)]
 pub(crate) fn hard_parity_min_i32_wasm(
     _token: Wasm128Token,
     llrs: &[i32],
