@@ -72,11 +72,138 @@ pub fn decode_batch_into<L: Llr>(
         return;
     }
     let n = decoder.tree().len();
-    for (((ch, ws), u), res) in channels
+    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+    let mut processed = 0usize;
+    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+    if decoder.rule() == crate::Rule::MinSum && !decoder.tree().has_dynamic() {
+        let kind = LlrKind::of::<L>();
+        match crate::kernel::x86_token() {
+            #[cfg(feature = "simd512")]
+            crate::kernel::X86Token::V4(t) if kind == LlrKind::I8 && n <= 256 => {
+                while processed + 32 <= results.len() {
+                    let end = processed + 32;
+                    if crate::kernel::sc_soa::try_sc_batch_i16_v4(
+                        t,
+                        decoder.tree(),
+                        decoder.traversal(),
+                        &channels[processed * n..end * n],
+                        &mut workspaces[processed..end],
+                        &mut out_u[processed * n..end * n],
+                        &mut results[processed..end],
+                    ) {
+                        processed = end;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            #[cfg(feature = "simd512")]
+            crate::kernel::X86Token::V4(t) if kind == LlrKind::F32 && n <= 256 => {
+                while processed + 16 <= results.len() {
+                    let end = processed + 16;
+                    if crate::kernel::sc_soa::try_sc_batch_f32_v4(
+                        t,
+                        decoder.tree(),
+                        decoder.traversal(),
+                        &channels[processed * n..end * n],
+                        &mut workspaces[processed..end],
+                        &mut out_u[processed * n..end * n],
+                        &mut results[processed..end],
+                    ) {
+                        processed = end;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            crate::kernel::X86Token::V3(t) if kind == LlrKind::I8 && n <= 512 => {
+                while processed + 16 <= results.len() {
+                    let end = processed + 16;
+                    if crate::kernel::sc_soa::try_sc_batch_i16_v3(
+                        t,
+                        decoder.tree(),
+                        decoder.traversal(),
+                        &channels[processed * n..end * n],
+                        &mut workspaces[processed..end],
+                        &mut out_u[processed * n..end * n],
+                        &mut results[processed..end],
+                    ) {
+                        processed = end;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            crate::kernel::X86Token::V3(t) if kind == LlrKind::F32 && n <= 512 => {
+                while processed + 8 <= results.len() {
+                    let end = processed + 8;
+                    if crate::kernel::sc_soa::try_sc_batch_f32_v3(
+                        t,
+                        decoder.tree(),
+                        decoder.traversal(),
+                        &channels[processed * n..end * n],
+                        &mut workspaces[processed..end],
+                        &mut out_u[processed * n..end * n],
+                        &mut results[processed..end],
+                    ) {
+                        processed = end;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+        #[cfg(feature = "simd512")]
+        if let crate::kernel::X86Token::V4(t) = crate::kernel::x86_token()
+            && n > 256
+            && n <= 512
+        {
+            if kind == LlrKind::I8 {
+                while processed + 16 <= results.len() {
+                    let end = processed + 16;
+                    if crate::kernel::sc_soa::try_sc_batch_i16_v3(
+                        t.v3(),
+                        decoder.tree(),
+                        decoder.traversal(),
+                        &channels[processed * n..end * n],
+                        &mut workspaces[processed..end],
+                        &mut out_u[processed * n..end * n],
+                        &mut results[processed..end],
+                    ) {
+                        processed = end;
+                    } else {
+                        break;
+                    }
+                }
+            } else if kind == LlrKind::F32 {
+                while processed + 8 <= results.len() {
+                    let end = processed + 8;
+                    if crate::kernel::sc_soa::try_sc_batch_f32_v3(
+                        t.v3(),
+                        decoder.tree(),
+                        decoder.traversal(),
+                        &channels[processed * n..end * n],
+                        &mut workspaces[processed..end],
+                        &mut out_u[processed * n..end * n],
+                        &mut results[processed..end],
+                    ) {
+                        processed = end;
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(all(feature = "simd", target_arch = "x86_64")))]
+    let processed = 0usize;
+
+    for (((ch, ws), u), res) in channels[processed * n..]
         .chunks_exact(n)
-        .zip(workspaces.iter_mut())
-        .zip(out_u.chunks_exact_mut(n))
-        .zip(results.iter_mut())
+        .zip(&mut workspaces[processed..])
+        .zip(out_u[processed * n..].chunks_exact_mut(n))
+        .zip(&mut results[processed..])
     {
         *res = decoder.decode_frame_validated(ch, ws, u);
     }
@@ -108,6 +235,37 @@ pub fn decode_batch_par_into<L: Llr + Sync>(
         return;
     }
     let n = decoder.tree().len();
+    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+    let chunk_frames = if decoder.rule() == crate::Rule::MinSum && !decoder.tree().has_dynamic() {
+        let kind = LlrKind::of::<L>();
+        match (crate::kernel::x86_token(), kind) {
+            #[cfg(feature = "simd512")]
+            (crate::kernel::X86Token::V4(_), LlrKind::I8) if n <= 256 => 32usize,
+            #[cfg(feature = "simd512")]
+            (crate::kernel::X86Token::V4(_), LlrKind::I8) if n <= 512 => 16usize,
+            #[cfg(feature = "simd512")]
+            (crate::kernel::X86Token::V4(_), LlrKind::F32) if n <= 256 => 16usize,
+            #[cfg(feature = "simd512")]
+            (crate::kernel::X86Token::V4(_), LlrKind::F32) if n <= 512 => 8usize,
+            (crate::kernel::X86Token::V3(_), LlrKind::I8) if n <= 512 => 16usize,
+            (crate::kernel::X86Token::V3(_), LlrKind::F32) if n <= 512 => 8usize,
+            _ => 1usize,
+        }
+    } else {
+        1usize
+    };
+    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+    if chunk_frames > 1 && results.len() >= chunk_frames {
+        channels
+            .par_chunks(chunk_frames * n)
+            .zip(workspaces.par_chunks_mut(chunk_frames))
+            .zip(out_u.par_chunks_mut(chunk_frames * n))
+            .zip(results.par_chunks_mut(chunk_frames))
+            .for_each(|(((ch, ws), u), res)| {
+                decode_batch_into(decoder, ch, ws, u, res);
+            });
+        return;
+    }
     channels
         .par_chunks_exact(n)
         .zip(workspaces.par_iter_mut())

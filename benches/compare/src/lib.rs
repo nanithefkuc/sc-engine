@@ -1,7 +1,121 @@
 //! Standalone permissive-competitor comparison harness and verification
-//! gate for `sc-engine` against `syndrome`, `polar_codec`, and `comnum-fec`.
+//! gate for `sc-engine` against `syndrome`, `polar_codec`, `comnum-fec`, and
+//! pinned MIT AFF3CT v4.8.0 (`Decoder_polar_SC_fast_sys` / `Decoder_polar_SCL_fast_sys`).
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+
+#[allow(unsafe_code)]
+pub mod aff3ct {
+    use core::ffi::c_void;
+
+    unsafe extern "C" {
+        fn sc_engine_aff3ct_mipp_lanes_f32() -> i32;
+        fn sc_engine_aff3ct_sc_new(k: i32, n: i32, frozen_ptr: *const u8) -> *mut c_void;
+        fn sc_engine_aff3ct_sc_free(handle: *mut c_void);
+        fn sc_engine_aff3ct_sc_decode_cw(
+            handle: *mut c_void,
+            llrs: *const f32,
+            out_x: *mut u8,
+            n: usize,
+        );
+        fn sc_engine_aff3ct_scl_new(k: i32, n: i32, l: i32, frozen_ptr: *const u8) -> *mut c_void;
+        fn sc_engine_aff3ct_scl_free(handle: *mut c_void);
+        fn sc_engine_aff3ct_scl_decode_cw(
+            handle: *mut c_void,
+            llrs: *const f32,
+            out_x: *mut u8,
+            n: usize,
+        );
+    }
+
+    pub fn mipp_lanes_f32() -> i32 {
+        // SINCE `sc_engine_aff3ct_mipp_lanes_f32` returns a compile-time constant integer,
+        // THUS calling it has no memory or aliasing preconditions.
+        unsafe { sc_engine_aff3ct_mipp_lanes_f32() }
+    }
+
+    pub struct Aff3ctSc {
+        handle: *mut c_void,
+        n: usize,
+    }
+
+    impl Aff3ctSc {
+        pub fn new(k: usize, n: usize, is_frozen: &[bool]) -> Self {
+            assert_eq!(is_frozen.len(), n);
+            let frozen: Vec<u8> = is_frozen.iter().map(|&f| u8::from(f)).collect();
+            let k_i32 = i32::try_from(k).expect("k fits i32");
+            let n_i32 = i32::try_from(n).expect("n fits i32");
+            // SINCE `frozen` has length `n` and lives for the duration of the constructor call,
+            // THUS reading `n` bytes from `frozen.as_ptr()` is valid and in bounds.
+            let handle = unsafe { sc_engine_aff3ct_sc_new(k_i32, n_i32, frozen.as_ptr()) };
+            assert!(!handle.is_null(), "AFF3CT SC constructor failed");
+            Self { handle, n }
+        }
+
+        pub fn decode_cw(&mut self, llrs: &[f32], out_x: &mut [u8]) {
+            assert_eq!(llrs.len(), self.n);
+            assert_eq!(out_x.len(), self.n);
+            // SINCE `self.handle` is a valid uniquely owned `ScWrapper` and both slices
+            // have length `self.n` with non-overlapping borrows,
+            // THUS the C++ decode call reads and writes strictly in bounds.
+            unsafe {
+                sc_engine_aff3ct_sc_decode_cw(self.handle, llrs.as_ptr(), out_x.as_mut_ptr(), self.n)
+            };
+        }
+    }
+
+    impl Drop for Aff3ctSc {
+        fn drop(&mut self) {
+            // SINCE `self.handle` was allocated by `sc_engine_aff3ct_sc_new` and is freed once,
+            // THUS deleting it in `Drop` is sound.
+            unsafe { sc_engine_aff3ct_sc_free(self.handle) };
+        }
+    }
+
+    pub struct Aff3ctScl {
+        handle: *mut c_void,
+        n: usize,
+    }
+
+    impl Aff3ctScl {
+        pub fn new(k: usize, n: usize, list_size: usize, is_frozen: &[bool]) -> Self {
+            assert_eq!(is_frozen.len(), n);
+            let frozen: Vec<u8> = is_frozen.iter().map(|&f| u8::from(f)).collect();
+            let k_i32 = i32::try_from(k).expect("k fits i32");
+            let n_i32 = i32::try_from(n).expect("n fits i32");
+            let l_i32 = i32::try_from(list_size).expect("list_size fits i32");
+            // SINCE `frozen` has length `n` and lives for the duration of the constructor call,
+            // THUS reading `n` bytes from `frozen.as_ptr()` is valid and in bounds.
+            let handle = unsafe { sc_engine_aff3ct_scl_new(k_i32, n_i32, l_i32, frozen.as_ptr()) };
+            assert!(!handle.is_null(), "AFF3CT SCL constructor failed");
+            Self { handle, n }
+        }
+
+        pub fn decode_cw(&mut self, llrs: &[f32], out_x: &mut [u8]) {
+            assert_eq!(llrs.len(), self.n);
+            assert_eq!(out_x.len(), self.n);
+            // SINCE `self.handle` is a valid uniquely owned `SclWrapper` and both slices
+            // have length `self.n` with non-overlapping borrows,
+            // THUS the C++ decode call reads and writes strictly in bounds.
+            unsafe {
+                sc_engine_aff3ct_scl_decode_cw(
+                    self.handle,
+                    llrs.as_ptr(),
+                    out_x.as_mut_ptr(),
+                    self.n,
+                )
+            };
+        }
+    }
+
+    impl Drop for Aff3ctScl {
+        fn drop(&mut self) {
+            // SINCE `self.handle` was allocated by `sc_engine_aff3ct_scl_new` and is freed once,
+            // THUS deleting it in `Drop` is sound.
+            unsafe { sc_engine_aff3ct_scl_free(self.handle) };
+        }
+    }
+}
 
 use comnum_fec::polar::PolarCode;
 use polar_codec::{DecoderPolar, EncoderPolar};
@@ -294,7 +408,7 @@ pub fn make_polar_bundle(n: usize, k: usize) -> PolarBundle {
 
 /// Verify end-to-end codeword and decoded-message agreement across `sc-engine`
 /// (`SC`, `Fast-SSC`, `SCL`, `Fast-SSCL`, `Exact`, `PC-Polar`, batch) and
-/// permissive competitors (`syndrome`, `polar_codec`, `comnum-fec`).
+/// permissive competitors (`syndrome`, `polar_codec`, `comnum-fec`, AFF3CT v4.8.0).
 pub fn verify_all() -> VerificationReport {
     for (n, k) in [(256usize, 128usize), (1024usize, 512usize)] {
         let bundle = make_polar_bundle(n, k);
@@ -336,10 +450,12 @@ pub fn verify_all() -> VerificationReport {
         let mut ws_i8_c = sc_canon_i8.workspace::<i8>().unwrap();
 
         let syn_sc = PolarDecoder::new(n, k, 1, None).unwrap();
+        let mut aff3ct_sc = aff3ct::Aff3ctSc::new(k, n, &geom.is_frozen);
 
         let mut u_out = vec![0u8; n];
         let mut u_out_alt = vec![0u8; n];
         let mut syn_out = vec![0u8; k];
+        let mut aff3ct_x = vec![0u8; n];
 
         for (idx, frame) in bundle.static_frames.iter().enumerate() {
             sc_fast_f32
@@ -380,6 +496,12 @@ pub fn verify_all() -> VerificationReport {
                 syn_out, frame.msg_syn,
                 "syndrome SC decode mismatch at ({n},{k}) #{idx}"
             );
+
+            aff3ct_sc.decode_cw(&frame.f32_llrs, &mut aff3ct_x);
+            assert_eq!(
+                aff3ct_x, frame.x_true,
+                "AFF3CT SC_fast_sys mismatch at ({n},{k}) #{idx}"
+            );
         }
 
         // 3. Verify SCL (`L = 4`, `L = 8`) parity across `sc-engine`, `syndrome`, `polar_codec`, `comnum-fec`.
@@ -402,6 +524,7 @@ pub fn verify_all() -> VerificationReport {
                 .unwrap()
                 .with_list(list_size)
                 .unwrap();
+            let mut aff3ct_scl = aff3ct::Aff3ctScl::new(k, n, list_size, &geom.is_frozen);
 
             let mut pc_out = vec![0u8; k];
             for (idx, frame) in bundle.static_frames.iter().enumerate() {
@@ -456,6 +579,12 @@ pub fn verify_all() -> VerificationReport {
                 assert!(
                     !comnum_paths.is_empty() && comnum_paths[0] == frame.msg_sorted,
                     "comnum-fec SCL L={list_size} mismatch at ({n},{k}) #{idx}"
+                );
+
+                aff3ct_scl.decode_cw(&frame.f32_llrs, &mut aff3ct_x);
+                assert_eq!(
+                    aff3ct_x, frame.x_true,
+                    "AFF3CT SCL_fast_sys L={list_size} mismatch at ({n},{k}) #{idx}"
                 );
             }
 

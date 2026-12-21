@@ -1705,3 +1705,580 @@ fn outer_check_selection_and_batch_transactional_and_parallel() {
         assert_eq!(scl_par_out, scl_out);
     }
 }
+
+#[test]
+fn type1_to_type5_and_heavy_tie_i8_match_canonical_and_oracle() {
+    // Explicit Type-I..V trees with both zero and nonzero static prefixes.
+    let type_specs: Vec<(&str, Vec<FrozenSpec<'static>>)> = vec![
+        // Type-I (M=4, 8): (Static^{M-2}, Free^2)
+        (
+            "type1_m4_z",
+            vec![
+                FrozenSpec::FrozenZero,
+                FrozenSpec::FrozenZero,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+            ],
+        ),
+        (
+            "type1_m4_nz",
+            vec![
+                FrozenSpec::FrozenOne,
+                FrozenSpec::FrozenZero,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+            ],
+        ),
+        (
+            "type1_m8_nz",
+            vec![
+                FrozenSpec::FrozenZero,
+                FrozenSpec::FrozenOne,
+                FrozenSpec::FrozenZero,
+                FrozenSpec::FrozenOne,
+                FrozenSpec::FrozenOne,
+                FrozenSpec::FrozenZero,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+            ],
+        ),
+        // Type-II (M=8): (Static^{M-3}, Free^3)
+        (
+            "type2_m8_z",
+            vec![
+                FrozenSpec::FrozenZero,
+                FrozenSpec::FrozenZero,
+                FrozenSpec::FrozenZero,
+                FrozenSpec::FrozenZero,
+                FrozenSpec::FrozenZero,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+            ],
+        ),
+        (
+            "type2_m8_nz",
+            vec![
+                FrozenSpec::FrozenOne,
+                FrozenSpec::FrozenZero,
+                FrozenSpec::FrozenOne,
+                FrozenSpec::FrozenZero,
+                FrozenSpec::FrozenOne,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+            ],
+        ),
+        // Type-III (M=8): (Static^2, Free^{M-2})
+        (
+            "type3_m8_z",
+            vec![
+                FrozenSpec::FrozenZero,
+                FrozenSpec::FrozenZero,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+            ],
+        ),
+        (
+            "type3_m8_nz",
+            vec![
+                FrozenSpec::FrozenOne,
+                FrozenSpec::FrozenZero,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+            ],
+        ),
+        // Type-IV (M=8): (Static^3, Free^{M-3})
+        (
+            "type4_m8_z",
+            vec![
+                FrozenSpec::FrozenZero,
+                FrozenSpec::FrozenZero,
+                FrozenSpec::FrozenZero,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+            ],
+        ),
+        (
+            "type4_m8_nz",
+            vec![
+                FrozenSpec::FrozenOne,
+                FrozenSpec::FrozenOne,
+                FrozenSpec::FrozenZero,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+            ],
+        ),
+        // Type-V (M=8): (Static^{M-4}, Free^4)
+        (
+            "type5_m8_z",
+            vec![
+                FrozenSpec::FrozenZero,
+                FrozenSpec::FrozenZero,
+                FrozenSpec::FrozenZero,
+                FrozenSpec::FrozenZero,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+            ],
+        ),
+        (
+            "type5_m8_nz",
+            vec![
+                FrozenSpec::FrozenZero,
+                FrozenSpec::FrozenOne,
+                FrozenSpec::FrozenOne,
+                FrozenSpec::FrozenZero,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+                FrozenSpec::Free,
+            ],
+        ),
+        // Larger Type-I..V (M=16) embedded in N=32 alongside dynamic affine refs.
+        ("mixed32_dyn", {
+            let mut s = vec![FrozenSpec::Free; 32];
+            // [0..8]: Type-II with nonzero prefix feeding Affine at 16
+            s[0] = FrozenSpec::FrozenOne;
+            s[1] = FrozenSpec::FrozenZero;
+            s[2] = FrozenSpec::FrozenOne;
+            s[3] = FrozenSpec::FrozenZero;
+            s[4] = FrozenSpec::FrozenZero;
+            // [8..16]: Type-V
+            s[8] = FrozenSpec::FrozenZero;
+            s[9] = FrozenSpec::FrozenOne;
+            s[10] = FrozenSpec::FrozenZero;
+            s[11] = FrozenSpec::FrozenZero;
+            // [16..24]: Dynamic affine check referencing leaves in [0..16]
+            s[16] = FrozenSpec::Affine {
+                constant: true,
+                dependencies: &[2, 6, 13],
+            };
+            // [24..32]: Type-III
+            s[24] = FrozenSpec::FrozenOne;
+            s[25] = FrozenSpec::FrozenZero;
+            s
+        }),
+    ];
+
+    let mut rng = SplitMix64(0x9a3c_1f7b_2244_88dd);
+    for (name, spec) in &type_specs {
+        let tree = PolarTree::new(spec).unwrap();
+        let n = tree.len();
+        let sc_c = ScDecoder::new(&tree, Rule::MinSum, Traversal::Canonical).unwrap();
+        let sc_f = ScDecoder::new(&tree, Rule::MinSum, Traversal::Fast).unwrap();
+        let mut ws_sc_c = sc_c.workspace::<i8>().unwrap();
+        let mut ws_sc_f = sc_f.workspace::<i8>().unwrap();
+        let mut uc = vec![0u8; n];
+        let mut uf = vec![0u8; n];
+
+        for trial in 0..80 {
+            let max_mag = match trial % 5 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                _ => 63,
+            };
+            let ch_i8: Vec<i8> = (0..n).map(|_| rng.next_i8(max_mag)).collect();
+            let ch_i16: Vec<i16> = ch_i8.iter().map(|&v| i16::from(v)).collect();
+            let ch_f32: Vec<f32> = ch_i8.iter().map(|&v| f32::from(v) * 0.5).collect();
+
+            let rc = sc_c.decode_into(&ch_i8, &mut ws_sc_c, &mut uc).unwrap();
+            let rf = sc_f.decode_into(&ch_i8, &mut ws_sc_f, &mut uf).unwrap();
+            assert_eq!(uc, uf, "SC i8 {name} trial {trial} u mismatch");
+            assert_eq!(rc, rf, "SC i8 {name} trial {trial} report mismatch");
+
+            if n <= 8 {
+                let ls = [1usize, 2, 3, 4, 8];
+                verify_sc_and_scl_i8(spec, &tree, &ch_i8, &ls);
+                verify_sc_and_scl_i16(spec, &tree, &ch_i16, &ls);
+                verify_sc_and_scl_f32(spec, &tree, &ch_f32, Rule::MinSum, &ls, true);
+            }
+
+            if trial < 30 {
+                for &l in &[1usize, 2, 3, 4, 8, 16] {
+                    let scl_c =
+                        SclDecoder::new(&tree, l, Rule::MinSum, Traversal::Canonical).unwrap();
+                    let scl_f = SclDecoder::new(&tree, l, Rule::MinSum, Traversal::Fast).unwrap();
+                    let mut ws_c = scl_c.workspace::<i8>().unwrap();
+                    let mut ws_f = scl_f.workspace::<i8>().unwrap();
+                    let r_c = scl_c.decode_into(&ch_i8, &mut ws_c, &mut uc).unwrap();
+                    let r_f = scl_f.decode_into(&ch_i8, &mut ws_f, &mut uf).unwrap();
+                    assert_eq!(
+                        r_c, r_f,
+                        "SCL i8 {name} L={l} trial {trial} report mismatch"
+                    );
+                    assert_eq!(uc, uf, "SCL i8 {name} L={l} trial {trial} u mismatch");
+                    for (cc, cf) in ws_c.candidates().zip(ws_f.candidates()) {
+                        assert_eq!(
+                            cc.u_hat, cf.u_hat,
+                            "SCL cand u mismatch {name} L={l} trial {trial}"
+                        );
+                        assert_eq!(
+                            cc.path_metric, cf.path_metric,
+                            "SCL cand pm mismatch {name} L={l} trial {trial}"
+                        );
+                    }
+
+                    // Also exercise i16 internal path (i8) vs i32 path (i16 input).
+                    let mut ws_i16_c = scl_c.workspace::<i16>().unwrap();
+                    let mut ws_i16_f = scl_f.workspace::<i16>().unwrap();
+                    let mut u16c = vec![0u8; n];
+                    let mut u16f = vec![0u8; n];
+                    let r16c = scl_c
+                        .decode_into(&ch_i16, &mut ws_i16_c, &mut u16c)
+                        .unwrap();
+                    let r16f = scl_f
+                        .decode_into(&ch_i16, &mut ws_i16_f, &mut u16f)
+                        .unwrap();
+                    assert_eq!(r16c, r16f);
+                    assert_eq!(u16c, u16f);
+                    assert_eq!(uc, u16c, "i8(i16 internal) must match i16(i32 internal)");
+
+                    let mut ws_fc = scl_c.workspace::<f32>().unwrap();
+                    let mut ws_ff = scl_f.workspace::<f32>().unwrap();
+                    let rfc = scl_c.decode_into(&ch_f32, &mut ws_fc, &mut uc).unwrap();
+                    let rff = scl_f.decode_into(&ch_f32, &mut ws_ff, &mut uf).unwrap();
+                    assert_eq!(
+                        rfc, rff,
+                        "SCL f32 {name} L={l} trial {trial} report mismatch"
+                    );
+                    assert_eq!(uc, uf, "SCL f32 {name} L={l} trial {trial} u mismatch");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn heavy_tie_rate1_spc_m16_and_m32_match_canonical() {
+    // Targets `resolve_ties_small` (`c_pm == discard_floor` and `c_pm == b_bound`) and `r <= 9`.
+    let spec_r1_16 = vec![FrozenSpec::Free; 16];
+    let mut spec_spc_16 = vec![FrozenSpec::Free; 16];
+    spec_spc_16[0] = FrozenSpec::FrozenZero;
+    let mut spec_spc_odd_16 = vec![FrozenSpec::Free; 16];
+    spec_spc_odd_16[0] = FrozenSpec::FrozenOne;
+    let mut spec_r1_32 = vec![FrozenSpec::Free; 32];
+    spec_r1_32[0] = FrozenSpec::FrozenZero;
+
+    let mut rng = SplitMix64(0x1357_2468_ace0_bdf9);
+    for (label, spec) in [
+        ("r1_16", spec_r1_16),
+        ("spc0_16", spec_spc_16),
+        ("spc1_16", spec_spc_odd_16),
+        ("spc0_32", spec_r1_32),
+    ] {
+        let tree = PolarTree::new(&spec).unwrap();
+        let n = tree.len();
+        for &l in &[2usize, 4, 8, 12, 16] {
+            let dec_c = SclDecoder::new(&tree, l, Rule::MinSum, Traversal::Canonical).unwrap();
+            let dec_f = SclDecoder::new(&tree, l, Rule::MinSum, Traversal::Fast).unwrap();
+            let mut ws_c = dec_c.workspace::<i8>().unwrap();
+            let mut ws_f = dec_f.workspace::<i8>().unwrap();
+            let mut uc = vec![0u8; n];
+            let mut uf = vec![0u8; n];
+
+            // Structured boundary-tie vectors + small-alphabet random frames.
+            let mut cases: Vec<Vec<i8>> = vec![
+                vec![0i8; n],
+                vec![1i8; n],
+                vec![-1i8; n],
+                (0..n).map(|i| if i < 4 { 0 } else { 2 }).collect(),
+                (0..n)
+                    .map(|i| {
+                        if i < 3 {
+                            1
+                        } else if i < 10 {
+                            2
+                        } else {
+                            5
+                        }
+                    })
+                    .collect(),
+                (0..n).map(|i| if i % 2 == 0 { 1 } else { -1 }).collect(),
+            ];
+            for trial in 0..50 {
+                let mag = match trial % 4 {
+                    0 => 1,
+                    1 => 2,
+                    2 => 3,
+                    _ => 5,
+                };
+                cases.push((0..n).map(|_| rng.next_i8(mag)).collect());
+            }
+
+            for (ci, ch) in cases.iter().enumerate() {
+                let rc = dec_c.decode_into(ch, &mut ws_c, &mut uc).unwrap();
+                let rf = dec_f.decode_into(ch, &mut ws_f, &mut uf).unwrap();
+                assert_eq!(rc, rf, "{label} L={l} case={ci} report mismatch");
+                assert_eq!(uc, uf, "{label} L={l} case={ci} u mismatch");
+                for (cc, cf) in ws_c.candidates().zip(ws_f.candidates()) {
+                    assert_eq!(
+                        cc.u_hat, cf.u_hat,
+                        "{label} L={l} case={ci} cand u mismatch"
+                    );
+                    assert_eq!(
+                        cc.path_metric, cf.path_metric,
+                        "{label} L={l} case={ci} cand pm mismatch"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn sc_soa_batch_matches_single_frame_including_ties_and_sentinels() {
+    let mut rng = SplitMix64(0xdead_beef_cafe_1234);
+    for &n in &[16usize, 64, 256, 512] {
+        let mut spec = vec![FrozenSpec::Free; n];
+        for (i, s) in spec.iter_mut().enumerate() {
+            if i % 3 == 0 || i < n / 8 {
+                *s = if i % 5 == 0 {
+                    FrozenSpec::FrozenOne
+                } else {
+                    FrozenSpec::FrozenZero
+                };
+            }
+        }
+        let tree = PolarTree::new(&spec).unwrap();
+        let frames = 37usize; // spans full 32/16/8-wide SoA chunks + partial tail
+
+        for &traversal in &[Traversal::Fast, Traversal::Canonical] {
+            let dec = ScDecoder::new(&tree, Rule::MinSum, traversal).unwrap();
+            let mut ws_single = dec.workspace::<i8>().unwrap();
+            let mut ws_batch: Vec<_> = (0..frames)
+                .map(|_| dec.workspace::<i8>().unwrap())
+                .collect();
+
+            let mut ch_i8 = Vec::with_capacity(frames * n);
+            for f in 0..frames {
+                for _ in 0..n {
+                    let v = match f {
+                        0 => 0i8, // all zeros (tie fallback)
+                        5 => {
+                            if rng.next_u64() & 1 == 0 {
+                                1
+                            } else {
+                                -1
+                            }
+                        } // heavy ties
+                        19 => i8::MIN, // sentinel clamped to -63 or -inf
+                        _ => rng.next_i8(15),
+                    };
+                    ch_i8.push(v);
+                }
+            }
+            // Inject an actual i8::MAX / -127 sentinel check via f32 batch below, plus confirm
+            // i8::MIN (which is -63 in softmetric!) or full i8 batch matches single frame exactly.
+            let mut out_batch = vec![0xAAu8; frames * n];
+            let mut res_batch = vec![Err(Error::UnsupportedRule); frames];
+            sc_decode_batch_into(&dec, &ch_i8, &mut ws_batch, &mut out_batch, &mut res_batch);
+
+            let mut out_single = vec![0xAAu8; n];
+            for f in 0..frames {
+                let res_s =
+                    dec.decode_into(&ch_i8[f * n..(f + 1) * n], &mut ws_single, &mut out_single);
+                assert_eq!(
+                    res_batch[f], res_s,
+                    "sc_soa i8 n={n} trav={traversal:?} f={f}"
+                );
+                if res_s.is_ok() {
+                    assert_eq!(&out_batch[f * n..(f + 1) * n], out_single.as_slice());
+                } else {
+                    assert_eq!(&out_batch[f * n..(f + 1) * n], vec![0xAAu8; n].as_slice());
+                }
+            }
+
+            #[cfg(feature = "parallel")]
+            {
+                let mut out_par = vec![0xAAu8; frames * n];
+                let mut res_par = vec![Err(Error::UnsupportedRule); frames];
+                sc_decode_batch_par_into(&dec, &ch_i8, &mut ws_batch, &mut out_par, &mut res_par);
+                assert_eq!(res_par, res_batch);
+                assert_eq!(out_par, out_batch);
+            }
+
+            // f32 SoA batch including a frame with +/- infinity sentinel.
+            let mut ws_f_single = dec.workspace::<f32>().unwrap();
+            let mut ws_f_batch: Vec<_> = (0..frames)
+                .map(|_| dec.workspace::<f32>().unwrap())
+                .collect();
+            let mut ch_f32: Vec<f32> = ch_i8.iter().map(|&v| f32::from(v) * 0.25).collect();
+            // Frame 17 violates a FrozenZero bit with -inf -> triggers EmptySupport inside chunk!
+            ch_f32[17 * n..17 * n + n].fill(f32::NEG_INFINITY);
+
+            let mut out_f_batch = vec![0x55u8; frames * n];
+            let mut res_f_batch = vec![Err(Error::UnsupportedRule); frames];
+            sc_decode_batch_into(
+                &dec,
+                &ch_f32,
+                &mut ws_f_batch,
+                &mut out_f_batch,
+                &mut res_f_batch,
+            );
+
+            let mut out_f_single = vec![0x55u8; n];
+            for f in 0..frames {
+                out_f_single.fill(0x55);
+                let res_s = dec.decode_into(
+                    &ch_f32[f * n..(f + 1) * n],
+                    &mut ws_f_single,
+                    &mut out_f_single,
+                );
+                assert_eq!(
+                    res_f_batch[f], res_s,
+                    "sc_soa f32 n={n} trav={traversal:?} f={f}"
+                );
+                assert_eq!(&out_f_batch[f * n..(f + 1) * n], out_f_single.as_slice());
+            }
+        }
+    }
+}
+
+#[test]
+fn sc_soa_polar_constituents_and_sentinels_match_single_frame() {
+    // Exercises SoA Rate0 (all-zero & mixed), Rep (c1<c0 & c0<=c1), Rate1, Spc (even/odd, clean & tie),
+    // zero_left fused Rate0+g_zero, Type1..5 recursion, i8/f32 sentinels, and parallel chunking.
+    let mut rng = SplitMix64(0x9876_5432_10fe_dcba);
+    for &n in &[32usize, 64, 256, 512] {
+        // Build two realistic polar masks:
+        // (a) pure zero-frozen mask producing Rate0(zero), Rep, Spc(even), Rate1, Type1..5
+        // (b) mixed mask with an odd-parity Spc (FrozenOne) and non-zero Rate0
+        let mut spec_zero = vec![FrozenSpec::Free; n];
+        for (i, s) in spec_zero.iter_mut().enumerate() {
+            if i < n / 4 || (i >= n / 2 && i < n / 2 + n / 8) {
+                *s = FrozenSpec::FrozenZero;
+            }
+        }
+        // Carve out a clean Rep(8) and Spc(8) at [n/4..n/4+16] and Rate1(>=16) at end.
+        spec_zero[n / 4..n / 4 + 7].fill(FrozenSpec::FrozenZero);
+        spec_zero[n / 4 + 7] = FrozenSpec::Free;
+        spec_zero[n / 4 + 8] = FrozenSpec::FrozenZero;
+        spec_zero[n / 4 + 9..n / 4 + 16].fill(FrozenSpec::Free);
+
+        let mut spec_odd = spec_zero.clone();
+        spec_odd[n / 4 + 8] = FrozenSpec::FrozenOne;
+        spec_odd[0] = FrozenSpec::FrozenOne;
+
+        let frames = 34usize; // full 32-lane V4 / 16-lane V3 / 8-lane V3 chunks + tail
+        for (tag, spec) in [("zero", spec_zero), ("odd", spec_odd)] {
+            let tree = PolarTree::new(&spec).unwrap();
+            for &traversal in &[Traversal::Fast, Traversal::Canonical] {
+                let dec = ScDecoder::new(&tree, Rule::MinSum, traversal).unwrap();
+                let mut ws_single = dec.workspace::<i8>().unwrap();
+                let mut ws_batch: Vec<_> = (0..frames)
+                    .map(|_| dec.workspace::<i8>().unwrap())
+                    .collect();
+
+                // Clean finite frames (all 32/16/8 lanes stay on SoA fast path including Spc & Rate1!).
+                let mut ch_i8 = Vec::with_capacity(frames * n);
+                for f in 0..frames {
+                    for i in 0..n {
+                        let base = match f % 4 {
+                            0 => 1 + (rng.next_u64() % 11) as i8,
+                            1 => -(1 + (rng.next_u64() % 11) as i8),
+                            2 => {
+                                let m = 1 + ((rng.next_u64() % 15) as i8);
+                                if ((i + f) & 1) == 0 { m } else { -m }
+                            }
+                            _ => {
+                                let v = rng.next_i8(12);
+                                if v == 0 { 1 } else { v }
+                            }
+                        };
+                        ch_i8.push(base);
+                    }
+                }
+                let mut out_batch = vec![0xAAu8; frames * n];
+                let mut res_batch = vec![Err(Error::UnsupportedRule); frames];
+                sc_decode_batch_into(&dec, &ch_i8, &mut ws_batch, &mut out_batch, &mut res_batch);
+
+                let mut out_single = vec![0xAAu8; n];
+                for f in 0..frames {
+                    let res_s = dec.decode_into(
+                        &ch_i8[f * n..(f + 1) * n],
+                        &mut ws_single,
+                        &mut out_single,
+                    );
+                    assert_eq!(res_batch[f], res_s, "i8 {tag} n={n} {traversal:?} f={f}");
+                    assert_eq!(&out_batch[f * n..(f + 1) * n], out_single.as_slice());
+                }
+
+                // Now test i8 sentinel (`127` / `-127`) fallback without mutating failed frame.
+                let mut ch_sent = ch_i8.clone();
+                ch_sent[3] = 127;
+                sc_decode_batch_into(&dec, &ch_sent, &mut ws_batch, &mut out_batch, &mut res_batch);
+                for f in 0..frames {
+                    let res_s = dec.decode_into(
+                        &ch_sent[f * n..(f + 1) * n],
+                        &mut ws_single,
+                        &mut out_single,
+                    );
+                    assert_eq!(res_batch[f], res_s, "i8 sent {tag} n={n} f={f}");
+                    if res_s.is_ok() {
+                        assert_eq!(&out_batch[f * n..(f + 1) * n], out_single.as_slice());
+                    }
+                }
+
+                // Clean finite f32 SoA batch covering Spc, Rate1, Rep, Rate0, and zero_left.
+                let mut ws_f_single = dec.workspace::<f32>().unwrap();
+                let mut ws_f_batch: Vec<_> = (0..frames)
+                    .map(|_| dec.workspace::<f32>().unwrap())
+                    .collect();
+                let ch_f32: Vec<f32> = ch_i8.iter().map(|&v| f32::from(v) * 0.25).collect();
+                let mut out_f_batch = vec![0x55u8; frames * n];
+                let mut res_f_batch = vec![Err(Error::UnsupportedRule); frames];
+                sc_decode_batch_into(
+                    &dec,
+                    &ch_f32,
+                    &mut ws_f_batch,
+                    &mut out_f_batch,
+                    &mut res_f_batch,
+                );
+
+                let mut out_f_single = vec![0x55u8; n];
+                for f in 0..frames {
+                    let res_s = dec.decode_into(
+                        &ch_f32[f * n..(f + 1) * n],
+                        &mut ws_f_single,
+                        &mut out_f_single,
+                    );
+                    assert_eq!(res_f_batch[f], res_s, "f32 {tag} n={n} {traversal:?} f={f}");
+                    assert_eq!(&out_f_batch[f * n..(f + 1) * n], out_f_single.as_slice());
+                }
+
+                #[cfg(feature = "parallel")]
+                {
+                    let mut out_par = vec![0x55u8; frames * n];
+                    let mut res_par = vec![Err(Error::UnsupportedRule); frames];
+                    sc_decode_batch_par_into(
+                        &dec,
+                        &ch_f32,
+                        &mut ws_f_batch,
+                        &mut out_par,
+                        &mut res_par,
+                    );
+                    assert_eq!(res_par, res_f_batch);
+                    assert_eq!(out_par, out_f_batch);
+                }
+            }
+        }
+    }
+}

@@ -26,7 +26,24 @@ pub(crate) enum NodeKind {
     Rate0,
     Rep,
     Rate1,
-    Spc { parity: u8 },
+    Spc {
+        parity: u8,
+    },
+    /// `(Static^{M-2}, Free^2)`, `M >= 4`: two independent repetition groups on `j & 1`.
+    Type1,
+    /// `(Static^{M-3}, Free^3)`, `M >= 8`: even-parity 4-tuple on `j & 3`.
+    Type2,
+    /// `(Static^2, Free^{M-2})`, `M >= 8`: two independent SPCs on `j & 1`.
+    Type3 {
+        p_even: u8,
+        p_odd: u8,
+    },
+    /// `(Static^3, Free^{M-3})`, `M >= 8`: four coupled SPCs on `j & 3` (`s0 | s1<<1 | s2<<2`).
+    Type4 {
+        parities: u8,
+    },
+    /// `(Static^{M-4}, Free^4)`, `M >= 8`: four independent repetition groups on `j & 3`.
+    Type5,
 }
 
 const FLAG_ALL_ZERO_BETA: u8 = 1 << 0;
@@ -269,6 +286,22 @@ impl PolarTree {
                             0
                         },
                     ),
+                    (NodeKind::Rate0, NodeKind::Rate1) if s == 2 => (
+                        NodeKind::Type1,
+                        if left.is_all_zero_beta() {
+                            FLAG_ZERO_REP_BETA0
+                        } else {
+                            0
+                        },
+                    ),
+                    (NodeKind::Rate0, NodeKind::Type1) if s >= 3 => (
+                        NodeKind::Type1,
+                        if left.is_all_zero_beta() && right.is_zero_rep_beta0() {
+                            FLAG_ZERO_REP_BETA0
+                        } else {
+                            0
+                        },
+                    ),
                     (NodeKind::Rep, NodeKind::Rate1) if s == 2 => {
                         let start = block << s;
                         let parity = match leaves[start] {
@@ -280,6 +313,74 @@ impl PolarTree {
                     (NodeKind::Spc { parity }, NodeKind::Rate1) if s >= 3 => {
                         (NodeKind::Spc { parity }, 0)
                     }
+                    (NodeKind::Rate0, NodeKind::Spc { parity }) if s == 3 => (
+                        NodeKind::Type2,
+                        if left.is_all_zero_beta() && parity == 0 {
+                            FLAG_ZERO_REP_BETA0
+                        } else {
+                            0
+                        },
+                    ),
+                    (NodeKind::Rate0, NodeKind::Type2) if s >= 4 => (
+                        NodeKind::Type2,
+                        if left.is_all_zero_beta() && right.is_zero_rep_beta0() {
+                            FLAG_ZERO_REP_BETA0
+                        } else {
+                            0
+                        },
+                    ),
+                    (NodeKind::Type1, NodeKind::Rate1) if s == 3 => {
+                        let start = block << s;
+                        let (s0, s1) = match (leaves[start], leaves[start + 1]) {
+                            (LeafKind::Static(a), LeafKind::Static(b)) => (a, b),
+                            _ => unreachable!("Type1 prefix leaves 0..2 must be static"),
+                        };
+                        (
+                            NodeKind::Type3 {
+                                p_even: s0 ^ s1,
+                                p_odd: s1,
+                            },
+                            0,
+                        )
+                    }
+                    (NodeKind::Type3 { p_even, p_odd }, NodeKind::Rate1) if s >= 4 => {
+                        (NodeKind::Type3 { p_even, p_odd }, 0)
+                    }
+                    (NodeKind::Rep, NodeKind::Rate1) if s == 3 => {
+                        let start = block << s;
+                        let (s0, s1, s2) =
+                            match (leaves[start], leaves[start + 1], leaves[start + 2]) {
+                                (LeafKind::Static(a), LeafKind::Static(b), LeafKind::Static(c)) => {
+                                    (a, b, c)
+                                }
+                                _ => unreachable!("Rep(4) prefix leaves 0..3 must be static"),
+                            };
+                        (
+                            NodeKind::Type4 {
+                                parities: s0 | (s1 << 1) | (s2 << 2),
+                            },
+                            0,
+                        )
+                    }
+                    (NodeKind::Type4 { parities }, NodeKind::Rate1) if s >= 4 => {
+                        (NodeKind::Type4 { parities }, 0)
+                    }
+                    (NodeKind::Rate0, NodeKind::Rate1) if s == 3 => (
+                        NodeKind::Type5,
+                        if left.is_all_zero_beta() {
+                            FLAG_ZERO_REP_BETA0
+                        } else {
+                            0
+                        },
+                    ),
+                    (NodeKind::Rate0, NodeKind::Type5) if s >= 4 => (
+                        NodeKind::Type5,
+                        if left.is_all_zero_beta() && right.is_zero_rep_beta0() {
+                            FLAG_ZERO_REP_BETA0
+                        } else {
+                            0
+                        },
+                    ),
                     _ => (NodeKind::Internal, 0),
                 };
                 flags |= extra_flags;
@@ -394,6 +495,11 @@ fn collect_stats(node_id: usize, nodes: &[CompiledNode], stats: &mut TreeStats) 
         NodeKind::Rep => stats.rep_nodes += 1,
         NodeKind::Rate1 => stats.rate1_nodes += 1,
         NodeKind::Spc { .. } => stats.spc_nodes += 1,
+        NodeKind::Type1
+        | NodeKind::Type2
+        | NodeKind::Type3 { .. }
+        | NodeKind::Type4 { .. }
+        | NodeKind::Type5 => {}
         NodeKind::Internal => {
             if node_id * 2 < nodes.len() {
                 collect_stats(node_id * 2, nodes, stats);
@@ -412,7 +518,7 @@ fn fill_maximal_const_betas(
     const_betas: &mut Vec<u8>,
 ) -> Result<(), Error> {
     match nodes[node_id].kind {
-        NodeKind::Rate0 | NodeKind::Rep => {
+        NodeKind::Rate0 | NodeKind::Rep | NodeKind::Type1 | NodeKind::Type2 | NodeKind::Type5 => {
             let start = u32::try_from(const_betas.len()).map_err(|_| Error::GeometryOverflow {
                 count: const_betas.len(),
                 factor: 1,
@@ -430,7 +536,7 @@ fn fill_maximal_const_betas(
             nodes[node_id].beta_offset = start;
         }
         NodeKind::Rate1 | NodeKind::Spc { .. } => {}
-        NodeKind::Internal => {
+        NodeKind::Internal | NodeKind::Type3 { .. } | NodeKind::Type4 { .. } => {
             if size > 1 {
                 let half = size / 2;
                 fill_maximal_const_betas(node_id * 2, offset, half, leaves, nodes, const_betas)?;

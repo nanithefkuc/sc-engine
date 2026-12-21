@@ -12,7 +12,9 @@ use rayon::ThreadPoolBuilder;
 use sc_engine::sc::{self, ScDecoder};
 use sc_engine::scl::{self, SclDecoder};
 use sc_engine::{Error, Rule, Traversal};
-use sc_engine_compare::{BATCH_FRAMES, FRAME_COUNT, make_polar_bundle, verify_all};
+use sc_engine_compare::{
+    BATCH_FRAMES, FRAME_COUNT, aff3ct, make_polar_bundle, verify_all,
+};
 use syndrome::polar::PolarDecoder;
 
 fn bench_sc_competitors(c: &mut Criterion) {
@@ -45,6 +47,17 @@ fn bench_sc_competitors(c: &mut Criterion) {
                 let ch = &bundle.static_frames[idx].f32_llrs;
                 idx = (idx + 1) % FRAME_COUNT;
                 dec_syn.decode_sc(black_box(ch), black_box(&mut out_syn))
+            });
+        });
+
+        let mut dec_aff3ct = aff3ct::Aff3ctSc::new(k, n, &bundle.geom.is_frozen);
+        let mut out_aff3ct = vec![0u8; n];
+        idx = 0;
+        group.bench_function("aff3ct_sc_fast_sys", |b| {
+            b.iter(|| {
+                let ch = &bundle.static_frames[idx].f32_llrs;
+                idx = (idx + 1) % FRAME_COUNT;
+                dec_aff3ct.decode_cw(black_box(ch), black_box(&mut out_aff3ct));
             });
         });
 
@@ -108,6 +121,18 @@ fn bench_scl_competitors(c: &mut Criterion) {
                     let ch = &bundle.static_frames[idx].f64_llrs;
                     idx = (idx + 1) % FRAME_COUNT;
                     black_box(dec_comnum.decode_list(black_box(ch)).unwrap())
+                });
+            });
+
+            let mut dec_aff3ct =
+                aff3ct::Aff3ctScl::new(k, n, list_size, &bundle.geom.is_frozen);
+            let mut out_aff3ct = vec![0u8; n];
+            idx = 0;
+            group.bench_function("aff3ct_scl_fast_sys", |b| {
+                b.iter(|| {
+                    let ch = &bundle.static_frames[idx].f32_llrs;
+                    idx = (idx + 1) % FRAME_COUNT;
+                    dec_aff3ct.decode_cw(black_box(ch), black_box(&mut out_aff3ct));
                 });
             });
 
