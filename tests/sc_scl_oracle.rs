@@ -2224,7 +2224,13 @@ fn sc_soa_polar_constituents_and_sentinels_match_single_frame() {
                 // Now test i8 sentinel (`127` / `-127`) fallback without mutating failed frame.
                 let mut ch_sent = ch_i8.clone();
                 ch_sent[3] = 127;
-                sc_decode_batch_into(&dec, &ch_sent, &mut ws_batch, &mut out_batch, &mut res_batch);
+                sc_decode_batch_into(
+                    &dec,
+                    &ch_sent,
+                    &mut ws_batch,
+                    &mut out_batch,
+                    &mut res_batch,
+                );
                 for f in 0..frames {
                     let res_s = dec.decode_into(
                         &ch_sent[f * n..(f + 1) * n],
