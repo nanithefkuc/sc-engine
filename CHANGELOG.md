@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-21
+
 ### Changed
 
 - `sc_engine::tree`: packed `CompiledNode` boolean flags into `flags: u8` with
