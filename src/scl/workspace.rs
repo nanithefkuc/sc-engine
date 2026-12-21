@@ -378,6 +378,7 @@ impl<E: Copy, P: Copy> TypedWorkspace<E, P> {
 /// Dispatched internal workspace core matching the input LLR precision.
 #[derive(Debug)]
 pub(crate) enum WorkspaceCore {
+    I16(TypedWorkspace<i16, u64>),
     I32(TypedWorkspace<i32, u64>),
     F32(TypedWorkspace<f32, f64>),
 }
@@ -411,25 +412,37 @@ impl<L: Llr> SclWorkspace<L> {
         kind: LlrKind,
         has_dynamic_pool: bool,
     ) -> Result<Self, Error> {
-        let core = match kind {
-            LlrKind::I8 | LlrKind::I16 => WorkspaceCore::I32(TypedWorkspace::new(
+        let core = if kind.fits_i16_internal(len) {
+            WorkspaceCore::I16(TypedWorkspace::new(
                 len,
                 stages,
                 list_size,
                 rule,
                 has_dynamic_pool,
-                0i32,
+                0i16,
                 0u64,
-            )?),
-            LlrKind::F32 => WorkspaceCore::F32(TypedWorkspace::new(
-                len,
-                stages,
-                list_size,
-                rule,
-                has_dynamic_pool,
-                0.0f32,
-                0.0f64,
-            )?),
+            )?)
+        } else {
+            match kind {
+                LlrKind::I8 | LlrKind::I16 => WorkspaceCore::I32(TypedWorkspace::new(
+                    len,
+                    stages,
+                    list_size,
+                    rule,
+                    has_dynamic_pool,
+                    0i32,
+                    0u64,
+                )?),
+                LlrKind::F32 => WorkspaceCore::F32(TypedWorkspace::new(
+                    len,
+                    stages,
+                    list_size,
+                    rule,
+                    has_dynamic_pool,
+                    0.0f32,
+                    0.0f64,
+                )?),
+            }
         };
 
         let final_bytes = checked_mul(list_size, len)?;

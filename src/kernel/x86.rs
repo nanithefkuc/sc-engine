@@ -5,7 +5,7 @@
 //! using reference-based unaligned loads/stores, with exact cascading `#[attune]`
 //! tails so upper-tier entry points never cross nested `#[attune(wrap)]` boundaries.
 
-use super::scalar;
+use super::scalar::{self, MAX_TOP_R};
 use crate::arith::HardParityMin;
 use archmage::{X64V1Token, X64V2Token, X64V3Token};
 use core::arch::x86_64::{__m128i, __m256i};
@@ -152,7 +152,7 @@ fn hsum_u64x2(acc: __m128i) -> u64 {
 
 #[inline]
 #[archmage::attune(v1, import_intrinsics)]
-fn f_min_sum_i32_v1_body(a: &[i32], b: &[i32], dst: &mut [i32]) {
+pub(super) fn f_min_sum_i32_v1_body(a: &[i32], b: &[i32], dst: &mut [i32]) {
     let (a_chunks, a_rest) = a.as_chunks::<4>();
     let (b_chunks, b_rest) = b.as_chunks::<4>();
     let (d_chunks, d_rest) = dst.as_chunks_mut::<4>();
@@ -180,7 +180,7 @@ pub(crate) fn f_min_sum_i32_v1(_token: X64V1Token, a: &[i32], b: &[i32], dst: &m
 
 #[inline]
 #[archmage::attune(v1, import_intrinsics)]
-fn f_min_sum_f32_v1_body(a: &[f32], b: &[f32], dst: &mut [f32]) {
+pub(super) fn f_min_sum_f32_v1_body(a: &[f32], b: &[f32], dst: &mut [f32]) {
     let abs_mask = _mm_castsi128_ps(_mm_set1_epi32(0x7fff_ffff));
     let sign_mask = _mm_castsi128_ps(_mm_set1_epi32(i32::MIN));
     let zero = _mm_setzero_ps();
@@ -208,7 +208,7 @@ pub(crate) fn f_min_sum_f32_v1(_token: X64V1Token, a: &[f32], b: &[f32], dst: &m
 
 #[inline]
 #[archmage::attune(v1, import_intrinsics)]
-fn g_i32_finite_v1_body(a: &[i32], b: &[i32], bits: &[u8], dst: &mut [i32]) {
+pub(super) fn g_i32_finite_v1_body(a: &[i32], b: &[i32], bits: &[u8], dst: &mut [i32]) {
     let zero = _mm_setzero_si128();
     let one = _mm_set1_epi32(1);
     let (a_chunks, a_rest) = a.as_chunks::<4>();
@@ -242,7 +242,7 @@ pub(crate) fn g_i32_finite_v1(
 
 #[inline]
 #[archmage::attune(v1, import_intrinsics)]
-fn g_zero_i32_finite_v1_body(a: &[i32], b: &[i32], dst: &mut [i32]) {
+pub(super) fn g_zero_i32_finite_v1_body(a: &[i32], b: &[i32], dst: &mut [i32]) {
     let (a_chunks, a_rest) = a.as_chunks::<4>();
     let (b_chunks, b_rest) = b.as_chunks::<4>();
     let (d_chunks, d_rest) = dst.as_chunks_mut::<4>();
@@ -262,7 +262,7 @@ pub(crate) fn g_zero_i32_finite_v1(_token: X64V1Token, a: &[i32], b: &[i32], dst
 
 #[inline]
 #[archmage::attune(v1, import_intrinsics)]
-fn g_f32_finite_v1_body(a: &[f32], b: &[f32], bits: &[u8], dst: &mut [f32]) {
+pub(super) fn g_f32_finite_v1_body(a: &[f32], b: &[f32], bits: &[u8], dst: &mut [f32]) {
     let zero = _mm_setzero_ps();
     let zero_i = _mm_setzero_si128();
     let fmax = _mm_set1_ps(f32::MAX);
@@ -298,7 +298,7 @@ pub(crate) fn g_f32_finite_v1(
 
 #[inline]
 #[archmage::attune(v1, import_intrinsics)]
-fn g_zero_f32_finite_v1_body(a: &[f32], b: &[f32], dst: &mut [f32]) {
+pub(super) fn g_zero_f32_finite_v1_body(a: &[f32], b: &[f32], dst: &mut [f32]) {
     let zero = _mm_setzero_ps();
     let fmax = _mm_set1_ps(f32::MAX);
     let neg_fmax = _mm_set1_ps(-f32::MAX);
@@ -316,7 +316,7 @@ fn g_zero_f32_finite_v1_body(a: &[f32], b: &[f32], dst: &mut [f32]) {
 
 #[inline]
 #[archmage::attune(v1, import_intrinsics)]
-fn g_neg_f32_finite_v1_body(a: &[f32], b: &[f32], dst: &mut [f32]) {
+pub(super) fn g_neg_f32_finite_v1_body(a: &[f32], b: &[f32], dst: &mut [f32]) {
     let zero = _mm_setzero_ps();
     let fmax = _mm_set1_ps(f32::MAX);
     let neg_fmax = _mm_set1_ps(-f32::MAX);
@@ -334,7 +334,7 @@ fn g_neg_f32_finite_v1_body(a: &[f32], b: &[f32], dst: &mut [f32]) {
 
 #[inline]
 #[archmage::attune(v1, import_intrinsics)]
-fn g_neg_i32_finite_v1_body(a: &[i32], b: &[i32], dst: &mut [i32]) {
+pub(super) fn g_neg_i32_finite_v1_body(a: &[i32], b: &[i32], dst: &mut [i32]) {
     let (a_chunks, a_rest) = a.as_chunks::<4>();
     let (b_chunks, b_rest) = b.as_chunks::<4>();
     let (d_chunks, d_rest) = dst.as_chunks_mut::<4>();
@@ -354,7 +354,7 @@ pub(crate) fn g_zero_f32_finite_v1(_token: X64V1Token, a: &[f32], b: &[f32], dst
 
 #[inline]
 #[archmage::attune(v1, import_intrinsics)]
-fn xor_assign_u8_v1_body(dst: &mut [u8], src: &[u8]) {
+pub(super) fn xor_assign_u8_v1_body(dst: &mut [u8], src: &[u8]) {
     let (d_chunks, d_rest) = dst.as_chunks_mut::<16>();
     let (s_chunks, s_rest) = src.as_chunks::<16>();
     for (dc, sc) in d_chunks.iter_mut().zip(s_chunks) {
@@ -372,7 +372,7 @@ pub(crate) fn xor_assign_u8_v1(_token: X64V1Token, dst: &mut [u8], src: &[u8]) {
 
 #[inline]
 #[archmage::attune(v1, import_intrinsics)]
-fn rate0_cost_i32_finite_v1_body(llrs: &[i32], beta: &[u8]) -> u64 {
+pub(super) fn rate0_cost_i32_finite_v1_body(llrs: &[i32], beta: &[u8]) -> u64 {
     let zero = _mm_setzero_si128();
     let one = _mm_set1_epi32(1);
     let mut acc = _mm_setzero_si128();
@@ -401,7 +401,7 @@ pub(crate) fn rate0_cost_i32_finite_v1(_token: X64V1Token, llrs: &[i32], beta: &
 
 #[inline]
 #[archmage::attune(v1, import_intrinsics)]
-fn rep_costs_i32_finite_v1_body_opt<const HAS_BETA0: bool>(
+pub(super) fn rep_costs_i32_finite_v1_body_opt<const HAS_BETA0: bool>(
     llrs: &[i32],
     beta0: &[u8],
 ) -> (u64, u64) {
@@ -461,7 +461,7 @@ pub(crate) fn rep_costs_i32_finite_v1(
 
 #[inline]
 #[archmage::attune(v1, import_intrinsics)]
-fn rate0_cost_f32_finite_v1_body(llrs: &[f32], beta: &[u8], mut acc: f64) -> f64 {
+pub(super) fn rate0_cost_f32_finite_v1_body(llrs: &[f32], beta: &[u8], mut acc: f64) -> f64 {
     let zero_i = _mm_setzero_si128();
     let abs_mask = _mm_set1_epi32(0x7fff_ffff);
     let (v_chunks, v_rest) = llrs.as_chunks::<4>();
@@ -491,7 +491,7 @@ pub(crate) fn rate0_cost_f32_finite_v1(_token: X64V1Token, llrs: &[f32], beta: &
 
 #[inline]
 #[archmage::attune(v1, import_intrinsics)]
-fn rep_costs_f32_finite_v1_body_opt<const HAS_BETA0: bool>(
+pub(super) fn rep_costs_f32_finite_v1_body_opt<const HAS_BETA0: bool>(
     llrs: &[f32],
     beta0: &[u8],
     mut c0: f64,
@@ -537,7 +537,11 @@ pub(crate) fn rep_costs_f32_finite_v1(
 
 #[inline]
 #[archmage::attune(v1, import_intrinsics)]
-fn rate0_zero_f_cost_and_g_zero_i32_v1_body(a: &[i32], b: &[i32], g_dst: &mut [i32]) -> u64 {
+pub(super) fn rate0_zero_f_cost_and_g_zero_i32_v1_body(
+    a: &[i32],
+    b: &[i32],
+    g_dst: &mut [i32],
+) -> u64 {
     let zero = _mm_setzero_si128();
     let mut acc = _mm_setzero_si128();
     let (a_chunks, a_rest) = a.as_chunks::<4>();
@@ -574,7 +578,7 @@ pub(crate) fn rate0_zero_f_cost_and_g_zero_i32_v1(
 
 #[inline]
 #[archmage::attune(v1, import_intrinsics)]
-fn rate0_zero_f_cost_and_g_zero_f32_v1_body(
+pub(super) fn rate0_zero_f_cost_and_g_zero_f32_v1_body(
     a: &[f32],
     b: &[f32],
     g_dst: &mut [f32],
@@ -607,12 +611,12 @@ fn rate0_zero_f_cost_and_g_zero_f32_v1_body(
 
 #[inline]
 #[archmage::attune(v1, import_intrinsics)]
-fn extract_top_f32_v1_tail(
+pub(super) fn extract_top_f32_v1_tail(
     llrs: &[f32],
     hard_out: &mut [u8],
     base_offset: usize,
     r: usize,
-    top: &mut [u64; 5],
+    top: &mut [u64; MAX_TOP_R],
     max_key: &mut u32,
     parity_bits: &mut u32,
 ) {
@@ -670,12 +674,12 @@ fn extract_top_f32_v1_tail(
 
 #[inline]
 #[archmage::attune(v1, import_intrinsics)]
-fn extract_top_i32_v1_tail(
+pub(super) fn extract_top_i32_v1_tail(
     llrs: &[i32],
     hard_out: &mut [u8],
     base_offset: usize,
     r: usize,
-    top: &mut [u64; 5],
+    top: &mut [u64; MAX_TOP_R],
     max_key: &mut u32,
     parity_bits: &mut u32,
 ) {
@@ -741,13 +745,9 @@ pub(crate) fn rate0_zero_f_cost_and_g_zero_f32_v1(
     rate0_zero_f_cost_and_g_zero_f32_v1_body(a, b, g_dst, 0.0)
 }
 
-#[allow(clippy::used_underscore_binding)]
-#[archmage::attune(wrap, import_intrinsics)]
-pub(crate) fn hard_parity_min_i32_v1(
-    _token: X64V1Token,
-    llrs: &[i32],
-    hard_out: &mut [u8],
-) -> HardParityMin {
+#[inline]
+#[archmage::attune(v1, import_intrinsics)]
+pub(super) fn hard_parity_min_i32_v1_body(llrs: &[i32], hard_out: &mut [u8]) -> HardParityMin {
     let mut state = ParityMinState {
         parity_bits: 0,
         min1: i32::MAX,
@@ -779,13 +779,23 @@ pub(crate) fn hard_parity_min_i32_v1(
     finish_parity_min(state)
 }
 
+#[allow(clippy::used_underscore_binding)]
+#[archmage::attune(wrap, import_intrinsics)]
+pub(crate) fn hard_parity_min_i32_v1(
+    _token: X64V1Token,
+    llrs: &[i32],
+    hard_out: &mut [u8],
+) -> HardParityMin {
+    hard_parity_min_i32_v1_body(llrs, hard_out)
+}
+
 // ============================================================================
 // V2 (SSE4.2) helpers & kernels
 // ============================================================================
 
 #[inline]
 #[archmage::attune(v2, import_intrinsics)]
-fn f_min_sum_i32_v2_body(a: &[i32], b: &[i32], dst: &mut [i32]) {
+pub(super) fn f_min_sum_i32_v2_body(a: &[i32], b: &[i32], dst: &mut [i32]) {
     let (a_chunks, a_rest) = a.as_chunks::<4>();
     let (b_chunks, b_rest) = b.as_chunks::<4>();
     let (d_chunks, d_rest) = dst.as_chunks_mut::<4>();
@@ -807,7 +817,7 @@ pub(crate) fn f_min_sum_i32_v2(_token: X64V2Token, a: &[i32], b: &[i32], dst: &m
 
 #[inline]
 #[archmage::attune(v2, import_intrinsics)]
-fn g_i32_finite_v2_body(a: &[i32], b: &[i32], bits: &[u8], dst: &mut [i32]) {
+pub(super) fn g_i32_finite_v2_body(a: &[i32], b: &[i32], bits: &[u8], dst: &mut [i32]) {
     let zero = _mm_setzero_si128();
     let one = _mm_set1_epi32(1);
     let (a_chunks, a_rest) = a.as_chunks::<4>();
@@ -840,7 +850,7 @@ pub(crate) fn g_i32_finite_v2(
 
 #[inline]
 #[archmage::attune(v2, import_intrinsics)]
-fn g_f32_finite_v2_body(a: &[f32], b: &[f32], bits: &[u8], dst: &mut [f32]) {
+pub(super) fn g_f32_finite_v2_body(a: &[f32], b: &[f32], bits: &[u8], dst: &mut [f32]) {
     let zero = _mm_setzero_ps();
     let fmax = _mm_set1_ps(f32::MAX);
     let neg_fmax = _mm_set1_ps(-f32::MAX);
@@ -875,7 +885,7 @@ pub(crate) fn g_f32_finite_v2(
 
 #[inline]
 #[archmage::attune(v2, import_intrinsics)]
-fn rate0_cost_i32_finite_v2_body(llrs: &[i32], beta: &[u8]) -> u64 {
+pub(super) fn rate0_cost_i32_finite_v2_body(llrs: &[i32], beta: &[u8]) -> u64 {
     let zero = _mm_setzero_si128();
     let one = _mm_set1_epi32(1);
     let mut acc = _mm_setzero_si128();
@@ -908,7 +918,7 @@ pub(crate) fn rate0_cost_i32_finite_v2(_token: X64V2Token, llrs: &[i32], beta: &
 
 #[inline]
 #[archmage::attune(v2, import_intrinsics)]
-fn rep_costs_i32_finite_v2_body_opt<const HAS_BETA0: bool>(
+pub(super) fn rep_costs_i32_finite_v2_body_opt<const HAS_BETA0: bool>(
     llrs: &[i32],
     beta0: &[u8],
 ) -> (u64, u64) {
@@ -968,7 +978,7 @@ pub(crate) fn rep_costs_i32_finite_v2(
 
 #[inline]
 #[archmage::attune(v2, import_intrinsics)]
-fn rate0_cost_f32_finite_v2_body(llrs: &[f32], beta: &[u8], mut acc: f64) -> f64 {
+pub(super) fn rate0_cost_f32_finite_v2_body(llrs: &[f32], beta: &[u8], mut acc: f64) -> f64 {
     let abs_mask = _mm_set1_epi32(0x7fff_ffff);
     let (v_chunks, v_rest) = llrs.as_chunks::<4>();
     let (b_chunks, b_rest) = beta.as_chunks::<4>();
@@ -996,7 +1006,7 @@ pub(crate) fn rate0_cost_f32_finite_v2(_token: X64V2Token, llrs: &[f32], beta: &
 
 #[inline]
 #[archmage::attune(v2, import_intrinsics)]
-fn rep_costs_f32_finite_v2_body_opt<const HAS_BETA0: bool>(
+pub(super) fn rep_costs_f32_finite_v2_body_opt<const HAS_BETA0: bool>(
     llrs: &[f32],
     beta0: &[u8],
     mut c0: f64,
@@ -1040,7 +1050,11 @@ pub(crate) fn rep_costs_f32_finite_v2(
 
 #[inline]
 #[archmage::attune(v2, import_intrinsics)]
-fn rate0_zero_f_cost_and_g_zero_i32_v2_body(a: &[i32], b: &[i32], g_dst: &mut [i32]) -> u64 {
+pub(super) fn rate0_zero_f_cost_and_g_zero_i32_v2_body(
+    a: &[i32],
+    b: &[i32],
+    g_dst: &mut [i32],
+) -> u64 {
     let zero = _mm_setzero_si128();
     let mut acc = _mm_setzero_si128();
     let (a_chunks, a_rest) = a.as_chunks::<4>();
@@ -1106,13 +1120,9 @@ fn hard_parity_min_i32_v2_tail(
     hard_parity_min_scalar_tail(v_rest, h_rest, base_offset + v_chunks.len() * 4, state);
 }
 
-#[allow(clippy::used_underscore_binding)]
-#[archmage::attune(wrap, import_intrinsics)]
-pub(crate) fn hard_parity_min_i32_v2(
-    _token: X64V2Token,
-    llrs: &[i32],
-    hard_out: &mut [u8],
-) -> HardParityMin {
+#[inline]
+#[archmage::attune(v2, import_intrinsics)]
+pub(super) fn hard_parity_min_i32_v2_body(llrs: &[i32], hard_out: &mut [u8]) -> HardParityMin {
     let mut state = ParityMinState {
         parity_bits: 0,
         min1: i32::MAX,
@@ -1123,14 +1133,24 @@ pub(crate) fn hard_parity_min_i32_v2(
     finish_parity_min(state)
 }
 
+#[allow(clippy::used_underscore_binding)]
+#[archmage::attune(wrap, import_intrinsics)]
+pub(crate) fn hard_parity_min_i32_v2(
+    _token: X64V2Token,
+    llrs: &[i32],
+    hard_out: &mut [u8],
+) -> HardParityMin {
+    hard_parity_min_i32_v2_body(llrs, hard_out)
+}
+
 #[inline]
 #[archmage::attune(v2, import_intrinsics)]
-fn extract_top_i32_v2_tail(
+pub(super) fn extract_top_i32_v2_tail(
     llrs: &[i32],
     hard_out: &mut [u8],
     base_offset: usize,
     r: usize,
-    top: &mut [u64; 5],
+    top: &mut [u64; MAX_TOP_R],
     max_key: &mut u32,
     parity_bits: &mut u32,
 ) {
@@ -1200,7 +1220,11 @@ fn hsum_u64x4(acc: __m256i) -> u64 {
 
 #[inline]
 #[archmage::attune(v3, import_intrinsics)]
-fn f_min_sum_i32_v3_body(a: &[i32], b: &[i32], dst: &mut [i32]) {
+pub(super) fn f_min_sum_i32_v3_body(a: &[i32], b: &[i32], dst: &mut [i32]) {
+    if a.len() < 8 {
+        f_min_sum_i32_v2_body(a, b, dst);
+        return;
+    }
     let (a_chunks, a_rest) = a.as_chunks::<8>();
     let (b_chunks, b_rest) = b.as_chunks::<8>();
     let (d_chunks, d_rest) = dst.as_chunks_mut::<8>();
@@ -1222,7 +1246,7 @@ pub(crate) fn f_min_sum_i32_v3(_token: X64V3Token, a: &[i32], b: &[i32], dst: &m
 
 #[inline]
 #[archmage::attune(v3, import_intrinsics)]
-fn f_min_sum_f32_v3_body(a: &[f32], b: &[f32], dst: &mut [f32]) {
+pub(super) fn f_min_sum_f32_v3_body(a: &[f32], b: &[f32], dst: &mut [f32]) {
     if a.len() < 8 {
         f_min_sum_f32_v1_body(a, b, dst);
         return;
@@ -1254,7 +1278,11 @@ pub(crate) fn f_min_sum_f32_v3(_token: X64V3Token, a: &[f32], b: &[f32], dst: &m
 
 #[inline]
 #[archmage::attune(v3, import_intrinsics)]
-fn g_i32_finite_v3_body(a: &[i32], b: &[i32], bits: &[u8], dst: &mut [i32]) {
+pub(super) fn g_i32_finite_v3_body(a: &[i32], b: &[i32], bits: &[u8], dst: &mut [i32]) {
+    if a.len() < 8 {
+        g_i32_finite_v2_body(a, b, bits, dst);
+        return;
+    }
     let zero = _mm256_setzero_si256();
     let one = _mm256_set1_epi32(1);
     let (a_chunks, a_rest) = a.as_chunks::<8>();
@@ -1287,7 +1315,11 @@ pub(crate) fn g_i32_finite_v3(
 
 #[inline]
 #[archmage::attune(v3, import_intrinsics)]
-fn g_zero_i32_finite_v3_body(a: &[i32], b: &[i32], dst: &mut [i32]) {
+pub(super) fn g_zero_i32_finite_v3_body(a: &[i32], b: &[i32], dst: &mut [i32]) {
+    if a.len() < 8 {
+        g_zero_i32_finite_v1_body(a, b, dst);
+        return;
+    }
     let (a_chunks, a_rest) = a.as_chunks::<8>();
     let (b_chunks, b_rest) = b.as_chunks::<8>();
     let (d_chunks, d_rest) = dst.as_chunks_mut::<8>();
@@ -1307,7 +1339,7 @@ pub(crate) fn g_zero_i32_finite_v3(_token: X64V3Token, a: &[i32], b: &[i32], dst
 
 #[inline]
 #[archmage::attune(v3, import_intrinsics)]
-fn g_f32_finite_v3_body(a: &[f32], b: &[f32], bits: &[u8], dst: &mut [f32]) {
+pub(super) fn g_f32_finite_v3_body(a: &[f32], b: &[f32], bits: &[u8], dst: &mut [f32]) {
     if a.len() < 8 {
         g_f32_finite_v2_body(a, b, bits, dst);
         return;
@@ -1346,7 +1378,7 @@ pub(crate) fn g_f32_finite_v3(
 
 #[inline]
 #[archmage::attune(v3, import_intrinsics)]
-fn g_zero_f32_finite_v3_body(a: &[f32], b: &[f32], dst: &mut [f32]) {
+pub(super) fn g_zero_f32_finite_v3_body(a: &[f32], b: &[f32], dst: &mut [f32]) {
     if a.len() < 8 {
         g_zero_f32_finite_v1_body(a, b, dst);
         return;
@@ -1368,7 +1400,7 @@ fn g_zero_f32_finite_v3_body(a: &[f32], b: &[f32], dst: &mut [f32]) {
 
 #[inline]
 #[archmage::attune(v3, import_intrinsics)]
-fn g_neg_f32_finite_v3_body(a: &[f32], b: &[f32], dst: &mut [f32]) {
+pub(super) fn g_neg_f32_finite_v3_body(a: &[f32], b: &[f32], dst: &mut [f32]) {
     if a.len() < 8 {
         g_neg_f32_finite_v1_body(a, b, dst);
         return;
@@ -1390,7 +1422,11 @@ fn g_neg_f32_finite_v3_body(a: &[f32], b: &[f32], dst: &mut [f32]) {
 
 #[inline]
 #[archmage::attune(v3, import_intrinsics)]
-fn g_neg_i32_finite_v3_body(a: &[i32], b: &[i32], dst: &mut [i32]) {
+pub(super) fn g_neg_i32_finite_v3_body(a: &[i32], b: &[i32], dst: &mut [i32]) {
+    if a.len() < 8 {
+        g_neg_i32_finite_v1_body(a, b, dst);
+        return;
+    }
     let (a_chunks, a_rest) = a.as_chunks::<8>();
     let (b_chunks, b_rest) = b.as_chunks::<8>();
     let (d_chunks, d_rest) = dst.as_chunks_mut::<8>();
@@ -1410,7 +1446,11 @@ pub(crate) fn g_zero_f32_finite_v3(_token: X64V3Token, a: &[f32], b: &[f32], dst
 
 #[inline]
 #[archmage::attune(v3, import_intrinsics)]
-fn xor_assign_u8_v3_body(dst: &mut [u8], src: &[u8]) {
+pub(super) fn xor_assign_u8_v3_body(dst: &mut [u8], src: &[u8]) {
+    if dst.len() < 32 {
+        xor_assign_u8_v1_body(dst, src);
+        return;
+    }
     let (d_chunks, d_rest) = dst.as_chunks_mut::<32>();
     let (s_chunks, s_rest) = src.as_chunks::<32>();
     for (dc, sc) in d_chunks.iter_mut().zip(s_chunks) {
@@ -1428,7 +1468,10 @@ pub(crate) fn xor_assign_u8_v3(_token: X64V3Token, dst: &mut [u8], src: &[u8]) {
 
 #[inline]
 #[archmage::attune(v3, import_intrinsics)]
-fn rate0_cost_i32_finite_v3_body(llrs: &[i32], beta: &[u8]) -> u64 {
+pub(super) fn rate0_cost_i32_finite_v3_body(llrs: &[i32], beta: &[u8]) -> u64 {
+    if llrs.len() < 8 {
+        return rate0_cost_i32_finite_v2_body(llrs, beta);
+    }
     let zero = _mm256_setzero_si256();
     let one = _mm256_set1_epi32(1);
     let mut acc = _mm256_setzero_si256();
@@ -1459,10 +1502,13 @@ pub(crate) fn rate0_cost_i32_finite_v3(_token: X64V3Token, llrs: &[i32], beta: &
 
 #[inline]
 #[archmage::attune(v3, import_intrinsics)]
-fn rep_costs_i32_finite_v3_body_opt<const HAS_BETA0: bool>(
+pub(super) fn rep_costs_i32_finite_v3_body_opt<const HAS_BETA0: bool>(
     llrs: &[i32],
     beta0: &[u8],
 ) -> (u64, u64) {
+    if llrs.len() < 8 {
+        return rep_costs_i32_finite_v2_body_opt::<HAS_BETA0>(llrs, beta0);
+    }
     let zero = _mm256_setzero_si256();
     let one = _mm256_set1_epi32(1);
     let mut acc0 = _mm256_setzero_si256();
@@ -1522,7 +1568,10 @@ pub(crate) fn rep_costs_i32_finite_v3(
 
 #[inline]
 #[archmage::attune(v3, import_intrinsics)]
-fn rate0_cost_f32_finite_v3_body(llrs: &[f32], beta: &[u8], mut acc: f64) -> f64 {
+pub(super) fn rate0_cost_f32_finite_v3_body(llrs: &[f32], beta: &[u8], mut acc: f64) -> f64 {
+    if llrs.len() < 8 {
+        return rate0_cost_f32_finite_v2_body(llrs, beta, acc);
+    }
     let abs_mask = _mm256_set1_epi32(0x7fff_ffff);
     let (v_chunks, v_rest) = llrs.as_chunks::<8>();
     let (b_chunks, b_rest) = beta.as_chunks::<8>();
@@ -1555,12 +1604,15 @@ pub(crate) fn rate0_cost_f32_finite_v3(_token: X64V3Token, llrs: &[f32], beta: &
 
 #[inline]
 #[archmage::attune(v3, import_intrinsics)]
-fn rep_costs_f32_finite_v3_body_opt<const HAS_BETA0: bool>(
+pub(super) fn rep_costs_f32_finite_v3_body_opt<const HAS_BETA0: bool>(
     llrs: &[f32],
     beta0: &[u8],
     mut c0: f64,
     mut c1: f64,
 ) -> (f64, f64) {
+    if llrs.len() < 8 {
+        return rep_costs_f32_finite_v2_body_opt::<HAS_BETA0>(llrs, beta0, c0, c1);
+    }
     let abs_mask = _mm256_set1_epi32(0x7fff_ffff);
     let (v_chunks, v_rest) = llrs.as_chunks::<8>();
     let (b_chunks, _) = beta0.as_chunks::<8>();
@@ -1601,7 +1653,14 @@ pub(crate) fn rep_costs_f32_finite_v3(
 
 #[inline]
 #[archmage::attune(v3, import_intrinsics)]
-fn rate0_zero_f_cost_and_g_zero_i32_v3_body(a: &[i32], b: &[i32], g_dst: &mut [i32]) -> u64 {
+pub(super) fn rate0_zero_f_cost_and_g_zero_i32_v3_body(
+    a: &[i32],
+    b: &[i32],
+    g_dst: &mut [i32],
+) -> u64 {
+    if a.len() < 8 {
+        return rate0_zero_f_cost_and_g_zero_i32_v2_body(a, b, g_dst);
+    }
     let mut acc = _mm256_setzero_si256();
     let (a_chunks, a_rest) = a.as_chunks::<8>();
     let (b_chunks, b_rest) = b.as_chunks::<8>();
@@ -1633,7 +1692,7 @@ pub(crate) fn rate0_zero_f_cost_and_g_zero_i32_v3(
 
 #[inline]
 #[archmage::attune(v3, import_intrinsics)]
-fn rate0_zero_f_cost_and_g_zero_f32_v3_body(
+pub(super) fn rate0_zero_f_cost_and_g_zero_f32_v3_body(
     a: &[f32],
     b: &[f32],
     g_dst: &mut [f32],
@@ -1669,12 +1728,12 @@ fn rate0_zero_f_cost_and_g_zero_f32_v3_body(
 
 #[inline]
 #[archmage::attune(v3, import_intrinsics)]
-fn extract_top_f32_v3_tail(
+pub(super) fn extract_top_f32_v3_tail(
     llrs: &[f32],
     hard_out: &mut [u8],
     base_offset: usize,
     r: usize,
-    top: &mut [u64; 5],
+    top: &mut [u64; MAX_TOP_R],
     max_key: &mut u32,
     parity_bits: &mut u32,
 ) {
@@ -1736,12 +1795,12 @@ fn extract_top_f32_v3_tail(
 
 #[inline]
 #[archmage::attune(v3, import_intrinsics)]
-fn extract_top_i32_v3_tail(
+pub(super) fn extract_top_i32_v3_tail(
     llrs: &[i32],
     hard_out: &mut [u8],
     base_offset: usize,
     r: usize,
-    top: &mut [u64; 5],
+    top: &mut [u64; MAX_TOP_R],
     max_key: &mut u32,
     parity_bits: &mut u32,
 ) {
@@ -1842,13 +1901,12 @@ fn hard_parity_min_i32_v3_tail(
     hard_parity_min_i32_v2_tail(v_rest, h_rest, base_offset + v_chunks.len() * 8, state);
 }
 
-#[allow(clippy::used_underscore_binding)]
-#[archmage::attune(wrap, import_intrinsics)]
-pub(crate) fn hard_parity_min_i32_v3(
-    _token: X64V3Token,
-    llrs: &[i32],
-    hard_out: &mut [u8],
-) -> HardParityMin {
+#[inline]
+#[archmage::attune(v3, import_intrinsics)]
+pub(super) fn hard_parity_min_i32_v3_body(llrs: &[i32], hard_out: &mut [u8]) -> HardParityMin {
+    if llrs.len() < 8 {
+        return hard_parity_min_i32_v2_body(llrs, hard_out);
+    }
     let mut state = ParityMinState {
         parity_bits: 0,
         min1: i32::MAX,
@@ -1857,6 +1915,16 @@ pub(crate) fn hard_parity_min_i32_v3(
     };
     hard_parity_min_i32_v3_tail(llrs, hard_out, 0, &mut state);
     finish_parity_min(state)
+}
+
+#[allow(clippy::used_underscore_binding)]
+#[archmage::attune(wrap, import_intrinsics)]
+pub(crate) fn hard_parity_min_i32_v3(
+    _token: X64V3Token,
+    llrs: &[i32],
+    hard_out: &mut [u8],
+) -> HardParityMin {
+    hard_parity_min_i32_v3_body(llrs, hard_out)
 }
 
 // ============================================================================
@@ -1877,7 +1945,11 @@ fn hsum_u64x8(acc: __m512i) -> u64 {
 #[cfg(feature = "simd512")]
 #[inline]
 #[archmage::attune(v4, import_intrinsics)]
-fn f_min_sum_i32_v4_body(a: &[i32], b: &[i32], dst: &mut [i32]) {
+pub(super) fn f_min_sum_i32_v4_body(a: &[i32], b: &[i32], dst: &mut [i32]) {
+    if a.len() < 16 {
+        f_min_sum_i32_v3_body(a, b, dst);
+        return;
+    }
     let (a_chunks, a_rest) = a.as_chunks::<16>();
     let (b_chunks, b_rest) = b.as_chunks::<16>();
     let (d_chunks, d_rest) = dst.as_chunks_mut::<16>();
@@ -1901,7 +1973,7 @@ pub(crate) fn f_min_sum_i32_v4(_token: X64V4Token, a: &[i32], b: &[i32], dst: &m
 #[cfg(feature = "simd512")]
 #[inline]
 #[archmage::attune(v4, import_intrinsics)]
-fn f_min_sum_f32_v4_body(a: &[f32], b: &[f32], dst: &mut [f32]) {
+pub(super) fn f_min_sum_f32_v4_body(a: &[f32], b: &[f32], dst: &mut [f32]) {
     if a.len() < 16 {
         f_min_sum_f32_v3_body(a, b, dst);
         return;
@@ -1936,7 +2008,11 @@ pub(crate) fn f_min_sum_f32_v4(_token: X64V4Token, a: &[f32], b: &[f32], dst: &m
 #[cfg(feature = "simd512")]
 #[inline]
 #[archmage::attune(v4, import_intrinsics)]
-fn g_i32_finite_v4_body(a: &[i32], b: &[i32], bits: &[u8], dst: &mut [i32]) {
+pub(super) fn g_i32_finite_v4_body(a: &[i32], b: &[i32], bits: &[u8], dst: &mut [i32]) {
+    if a.len() < 16 {
+        g_i32_finite_v3_body(a, b, bits, dst);
+        return;
+    }
     let zero = _mm512_setzero_si512();
     let one = _mm512_set1_epi32(1);
     let (a_chunks, a_rest) = a.as_chunks::<16>();
@@ -1971,7 +2047,11 @@ pub(crate) fn g_i32_finite_v4(
 #[cfg(feature = "simd512")]
 #[inline]
 #[archmage::attune(v4, import_intrinsics)]
-fn g_zero_i32_finite_v4_body(a: &[i32], b: &[i32], dst: &mut [i32]) {
+pub(super) fn g_zero_i32_finite_v4_body(a: &[i32], b: &[i32], dst: &mut [i32]) {
+    if a.len() < 16 {
+        g_zero_i32_finite_v3_body(a, b, dst);
+        return;
+    }
     let (a_chunks, a_rest) = a.as_chunks::<16>();
     let (b_chunks, b_rest) = b.as_chunks::<16>();
     let (d_chunks, d_rest) = dst.as_chunks_mut::<16>();
@@ -1986,7 +2066,11 @@ fn g_zero_i32_finite_v4_body(a: &[i32], b: &[i32], dst: &mut [i32]) {
 #[cfg(feature = "simd512")]
 #[inline]
 #[archmage::attune(v4, import_intrinsics)]
-fn g_neg_i32_finite_v4_body(a: &[i32], b: &[i32], dst: &mut [i32]) {
+pub(super) fn g_neg_i32_finite_v4_body(a: &[i32], b: &[i32], dst: &mut [i32]) {
+    if a.len() < 16 {
+        g_neg_i32_finite_v3_body(a, b, dst);
+        return;
+    }
     let (a_chunks, a_rest) = a.as_chunks::<16>();
     let (b_chunks, b_rest) = b.as_chunks::<16>();
     let (d_chunks, d_rest) = dst.as_chunks_mut::<16>();
@@ -2008,7 +2092,7 @@ pub(crate) fn g_zero_i32_finite_v4(_token: X64V4Token, a: &[i32], b: &[i32], dst
 #[cfg(feature = "simd512")]
 #[inline]
 #[archmage::attune(v4, import_intrinsics)]
-fn g_f32_finite_v4_body(a: &[f32], b: &[f32], bits: &[u8], dst: &mut [f32]) {
+pub(super) fn g_f32_finite_v4_body(a: &[f32], b: &[f32], bits: &[u8], dst: &mut [f32]) {
     if a.len() < 16 {
         g_f32_finite_v3_body(a, b, bits, dst);
         return;
@@ -2049,7 +2133,7 @@ pub(crate) fn g_f32_finite_v4(
 #[cfg(feature = "simd512")]
 #[inline]
 #[archmage::attune(v4, import_intrinsics)]
-fn g_zero_f32_finite_v4_body(a: &[f32], b: &[f32], dst: &mut [f32]) {
+pub(super) fn g_zero_f32_finite_v4_body(a: &[f32], b: &[f32], dst: &mut [f32]) {
     if a.len() < 16 {
         g_zero_f32_finite_v3_body(a, b, dst);
         return;
@@ -2072,7 +2156,7 @@ fn g_zero_f32_finite_v4_body(a: &[f32], b: &[f32], dst: &mut [f32]) {
 #[cfg(feature = "simd512")]
 #[inline]
 #[archmage::attune(v4, import_intrinsics)]
-fn g_neg_f32_finite_v4_body(a: &[f32], b: &[f32], dst: &mut [f32]) {
+pub(super) fn g_neg_f32_finite_v4_body(a: &[f32], b: &[f32], dst: &mut [f32]) {
     if a.len() < 16 {
         g_neg_f32_finite_v3_body(a, b, dst);
         return;
@@ -2100,9 +2184,13 @@ pub(crate) fn g_zero_f32_finite_v4(_token: X64V4Token, a: &[f32], b: &[f32], dst
 }
 
 #[cfg(feature = "simd512")]
-#[allow(clippy::used_underscore_binding)]
-#[archmage::attune(wrap, import_intrinsics)]
-pub(crate) fn xor_assign_u8_v4(_token: X64V4Token, dst: &mut [u8], src: &[u8]) {
+#[inline]
+#[archmage::attune(v4, import_intrinsics)]
+pub(super) fn xor_assign_u8_v4_body(dst: &mut [u8], src: &[u8]) {
+    if dst.len() < 64 {
+        xor_assign_u8_v3_body(dst, src);
+        return;
+    }
     let (d_chunks, d_rest) = dst.as_chunks_mut::<64>();
     let (s_chunks, s_rest) = src.as_chunks::<64>();
     for (dc, sc) in d_chunks.iter_mut().zip(s_chunks) {
@@ -2115,7 +2203,17 @@ pub(crate) fn xor_assign_u8_v4(_token: X64V4Token, dst: &mut [u8], src: &[u8]) {
 #[cfg(feature = "simd512")]
 #[allow(clippy::used_underscore_binding)]
 #[archmage::attune(wrap, import_intrinsics)]
-pub(crate) fn rate0_cost_i32_finite_v4(_token: X64V4Token, llrs: &[i32], beta: &[u8]) -> u64 {
+pub(crate) fn xor_assign_u8_v4(_token: X64V4Token, dst: &mut [u8], src: &[u8]) {
+    xor_assign_u8_v4_body(dst, src);
+}
+
+#[cfg(feature = "simd512")]
+#[inline]
+#[archmage::attune(v4, import_intrinsics)]
+pub(super) fn rate0_cost_i32_finite_v4_body(llrs: &[i32], beta: &[u8]) -> u64 {
+    if llrs.len() < 16 {
+        return rate0_cost_i32_finite_v3_body(llrs, beta);
+    }
     let zero = _mm512_setzero_si512();
     let one = _mm512_set1_epi32(1);
     let mut acc = _mm512_setzero_si512();
@@ -2136,12 +2234,22 @@ pub(crate) fn rate0_cost_i32_finite_v4(_token: X64V4Token, llrs: &[i32], beta: &
 }
 
 #[cfg(feature = "simd512")]
+#[allow(clippy::used_underscore_binding)]
+#[archmage::attune(wrap, import_intrinsics)]
+pub(crate) fn rate0_cost_i32_finite_v4(_token: X64V4Token, llrs: &[i32], beta: &[u8]) -> u64 {
+    rate0_cost_i32_finite_v4_body(llrs, beta)
+}
+
+#[cfg(feature = "simd512")]
 #[inline]
 #[archmage::attune(v4, import_intrinsics)]
-fn rep_costs_i32_finite_v4_body_opt<const HAS_BETA0: bool>(
+pub(super) fn rep_costs_i32_finite_v4_body_opt<const HAS_BETA0: bool>(
     llrs: &[i32],
     beta0: &[u8],
 ) -> (u64, u64) {
+    if llrs.len() < 16 {
+        return rep_costs_i32_finite_v3_body_opt::<HAS_BETA0>(llrs, beta0);
+    }
     let zero = _mm512_setzero_si512();
     let one = _mm512_set1_epi32(1);
     let mut acc0 = _mm512_setzero_si512();
@@ -2198,9 +2306,12 @@ pub(crate) fn rep_costs_i32_finite_v4(
 }
 
 #[cfg(feature = "simd512")]
-#[allow(clippy::used_underscore_binding)]
-#[archmage::attune(wrap, import_intrinsics)]
-pub(crate) fn rate0_cost_f32_finite_v4(_token: X64V4Token, llrs: &[f32], beta: &[u8]) -> f64 {
+#[inline]
+#[archmage::attune(v4, import_intrinsics)]
+pub(super) fn rate0_cost_f32_finite_v4_body(llrs: &[f32], beta: &[u8]) -> f64 {
+    if llrs.len() < 16 {
+        return rate0_cost_f32_finite_v3_body(llrs, beta, 0.0);
+    }
     let zero_i = _mm512_setzero_si512();
     let abs_mask = _mm512_set1_epi32(0x7fff_ffff);
     let mut acc = 0.0f64;
@@ -2223,14 +2334,24 @@ pub(crate) fn rate0_cost_f32_finite_v4(_token: X64V4Token, llrs: &[f32], beta: &
 }
 
 #[cfg(feature = "simd512")]
+#[allow(clippy::used_underscore_binding)]
+#[archmage::attune(wrap, import_intrinsics)]
+pub(crate) fn rate0_cost_f32_finite_v4(_token: X64V4Token, llrs: &[f32], beta: &[u8]) -> f64 {
+    rate0_cost_f32_finite_v4_body(llrs, beta)
+}
+
+#[cfg(feature = "simd512")]
 #[inline]
 #[archmage::attune(v4, import_intrinsics)]
-fn rep_costs_f32_finite_v4_body_opt<const HAS_BETA0: bool>(
+pub(super) fn rep_costs_f32_finite_v4_body_opt<const HAS_BETA0: bool>(
     llrs: &[f32],
     beta0: &[u8],
     mut c0: f64,
     mut c1: f64,
 ) -> (f64, f64) {
+    if llrs.len() < 16 {
+        return rep_costs_f32_finite_v3_body_opt::<HAS_BETA0>(llrs, beta0, c0, c1);
+    }
     let zero_i = _mm512_setzero_si512();
     let abs_mask = _mm512_set1_epi32(0x7fff_ffff);
     let (v_chunks, v_rest) = llrs.as_chunks::<16>();
@@ -2274,7 +2395,14 @@ pub(crate) fn rep_costs_f32_finite_v4(
 #[cfg(feature = "simd512")]
 #[inline]
 #[archmage::attune(v4, import_intrinsics)]
-fn rate0_zero_f_cost_and_g_zero_i32_v4_body(a: &[i32], b: &[i32], g_dst: &mut [i32]) -> u64 {
+pub(super) fn rate0_zero_f_cost_and_g_zero_i32_v4_body(
+    a: &[i32],
+    b: &[i32],
+    g_dst: &mut [i32],
+) -> u64 {
+    if a.len() < 16 {
+        return rate0_zero_f_cost_and_g_zero_i32_v3_body(a, b, g_dst);
+    }
     let mut acc = _mm512_setzero_si512();
     let (a_chunks, a_rest) = a.as_chunks::<16>();
     let (b_chunks, b_rest) = b.as_chunks::<16>();
@@ -2308,7 +2436,11 @@ pub(crate) fn rate0_zero_f_cost_and_g_zero_i32_v4(
 #[cfg(feature = "simd512")]
 #[inline]
 #[archmage::attune(v4, import_intrinsics)]
-fn rate0_zero_f_cost_and_g_zero_f32_v4_body(a: &[f32], b: &[f32], g_dst: &mut [f32]) -> f64 {
+pub(super) fn rate0_zero_f_cost_and_g_zero_f32_v4_body(
+    a: &[f32],
+    b: &[f32],
+    g_dst: &mut [f32],
+) -> f64 {
     if a.len() < 16 {
         return rate0_zero_f_cost_and_g_zero_f32_v3_body(a, b, g_dst, 0.0);
     }
@@ -2353,13 +2485,12 @@ pub(crate) fn rate0_zero_f_cost_and_g_zero_f32_v4(
 }
 
 #[cfg(feature = "simd512")]
-#[allow(clippy::used_underscore_binding)]
-#[archmage::attune(wrap, import_intrinsics)]
-pub(crate) fn hard_parity_min_i32_v4(
-    _token: X64V4Token,
-    llrs: &[i32],
-    hard_out: &mut [u8],
-) -> HardParityMin {
+#[inline]
+#[archmage::attune(v4, import_intrinsics)]
+pub(super) fn hard_parity_min_i32_v4_body(llrs: &[i32], hard_out: &mut [u8]) -> HardParityMin {
+    if llrs.len() < 16 {
+        return hard_parity_min_i32_v3_body(llrs, hard_out);
+    }
     let zero = _mm512_setzero_si512();
     let one_128 = _mm_set1_epi8(1);
     let mut state = ParityMinState {
@@ -2389,13 +2520,24 @@ pub(crate) fn hard_parity_min_i32_v4(
 }
 
 #[cfg(feature = "simd512")]
+#[allow(clippy::used_underscore_binding)]
+#[archmage::attune(wrap, import_intrinsics)]
+pub(crate) fn hard_parity_min_i32_v4(
+    _token: X64V4Token,
+    llrs: &[i32],
+    hard_out: &mut [u8],
+) -> HardParityMin {
+    hard_parity_min_i32_v4_body(llrs, hard_out)
+}
+
+#[cfg(feature = "simd512")]
 #[inline]
 #[archmage::attune(v4, import_intrinsics)]
 fn extract_top_f32_v4_tail(
     llrs: &[f32],
     hard_out: &mut [u8],
     r: usize,
-    top: &mut [u64; 5],
+    top: &mut [u64; MAX_TOP_R],
     max_key: &mut u32,
     parity_bits: &mut u32,
 ) {
@@ -2453,7 +2595,7 @@ fn extract_top_i32_v4_tail(
     llrs: &[i32],
     hard_out: &mut [u8],
     r: usize,
-    top: &mut [u64; 5],
+    top: &mut [u64; MAX_TOP_R],
     max_key: &mut u32,
     parity_bits: &mut u32,
 ) {
@@ -2504,389 +2646,18 @@ fn extract_top_i32_v4_tail(
 }
 
 // ============================================================================
-// Batched multi-path SCL entry points (`V1`, `V2`, `V3`, `V4`)
+// V4 `extract_top` dispatch entry points (used by `ops_v4` in `kernel.rs`)
 // ============================================================================
-
-macro_rules! define_batch_wrappers {
-    (
-        $tok:ident, $suffix:ident,
-        $f_f32:ident, $f_i32:ident,
-        $g_f32:ident, $g_i32:ident,
-        $gz_f32:ident, $gz_i32:ident,
-        $gn_f32:ident, $gn_i32:ident,
-        $r0_f32:ident, $r0_i32:ident,
-        $rep_f32:ident, $rep_i32:ident,
-        $top_f32:ident, $top_i32:ident
-    ) => {
-        paste_batch_fns!(
-            $tok, $suffix, $f_f32, $f_i32, $g_f32, $g_i32, $gz_f32, $gz_i32, $gn_f32, $gn_i32,
-            $r0_f32, $r0_i32, $rep_f32, $rep_i32, $top_f32, $top_i32
-        );
-    };
-}
-
-macro_rules! paste_batch_fns {
-    (
-        $tok:ident, $suffix:ident,
-        $f_f32:ident, $f_i32:ident,
-        $g_f32:ident, $g_i32:ident,
-        $gz_f32:ident, $gz_i32:ident,
-        $gn_f32:ident, $gn_i32:ident,
-        $r0_f32:ident, $r0_i32:ident,
-        $rep_f32:ident, $rep_i32:ident,
-        $top_f32:ident, $top_i32:ident
-    ) => {
-        pub(crate) mod $suffix {
-            use super::*;
-
-            #[allow(clippy::used_underscore_binding)]
-            #[archmage::attune(wrap, import_intrinsics)]
-            pub(crate) fn f_min_sum_f32_batch(
-                _token: $tok,
-                src_stage: &[f32],
-                dst_stage: &mut [f32],
-                src_offs: &[usize],
-                dst_offs: &[usize],
-                len: usize,
-            ) {
-                let p_len = len * 2;
-                for (&so, &doff) in src_offs.iter().zip(dst_offs) {
-                    let (a, b) = src_stage[so..so + p_len].split_at(len);
-                    $f_f32(a, b, &mut dst_stage[doff..doff + len]);
-                }
-            }
-
-            #[allow(clippy::used_underscore_binding)]
-            #[archmage::attune(wrap, import_intrinsics)]
-            pub(crate) fn f_min_sum_i32_batch(
-                _token: $tok,
-                src_stage: &[i32],
-                dst_stage: &mut [i32],
-                src_offs: &[usize],
-                dst_offs: &[usize],
-                len: usize,
-            ) {
-                let p_len = len * 2;
-                for (&so, &doff) in src_offs.iter().zip(dst_offs) {
-                    let (a, b) = src_stage[so..so + p_len].split_at(len);
-                    $f_i32(a, b, &mut dst_stage[doff..doff + len]);
-                }
-            }
-
-            #[allow(clippy::used_underscore_binding, clippy::too_many_arguments)]
-            #[archmage::attune(wrap, import_intrinsics)]
-            pub(crate) fn g_f32_finite_batch(
-                _token: $tok,
-                src_stage: &[f32],
-                beta_stage: &[u8],
-                dst_stage: &mut [f32],
-                src_offs: &[usize],
-                beta_offs: &[usize],
-                dst_offs: &[usize],
-                len: usize,
-            ) {
-                let p_len = len * 2;
-                for ((&so, &bo), &doff) in src_offs.iter().zip(beta_offs).zip(dst_offs) {
-                    let (a, b) = src_stage[so..so + p_len].split_at(len);
-                    let bits = &beta_stage[bo..bo + len];
-                    $g_f32(a, b, bits, &mut dst_stage[doff..doff + len]);
-                }
-            }
-
-            #[allow(clippy::used_underscore_binding, clippy::too_many_arguments)]
-            #[archmage::attune(wrap, import_intrinsics)]
-            pub(crate) fn g_i32_finite_batch(
-                _token: $tok,
-                src_stage: &[i32],
-                beta_stage: &[u8],
-                dst_stage: &mut [i32],
-                src_offs: &[usize],
-                beta_offs: &[usize],
-                dst_offs: &[usize],
-                len: usize,
-            ) {
-                let p_len = len * 2;
-                for ((&so, &bo), &doff) in src_offs.iter().zip(beta_offs).zip(dst_offs) {
-                    let (a, b) = src_stage[so..so + p_len].split_at(len);
-                    let bits = &beta_stage[bo..bo + len];
-                    $g_i32(a, b, bits, &mut dst_stage[doff..doff + len]);
-                }
-            }
-
-            #[allow(clippy::used_underscore_binding)]
-            #[archmage::attune(wrap, import_intrinsics)]
-            pub(crate) fn g_zero_f32_finite_batch(
-                _token: $tok,
-                src_stage: &[f32],
-                dst_stage: &mut [f32],
-                src_offs: &[usize],
-                dst_offs: &[usize],
-                len: usize,
-            ) {
-                let p_len = len * 2;
-                for (&so, &doff) in src_offs.iter().zip(dst_offs) {
-                    let (a, b) = src_stage[so..so + p_len].split_at(len);
-                    $gz_f32(a, b, &mut dst_stage[doff..doff + len]);
-                }
-            }
-
-            #[allow(clippy::used_underscore_binding)]
-            #[archmage::attune(wrap, import_intrinsics)]
-            pub(crate) fn g_zero_i32_finite_batch(
-                _token: $tok,
-                src_stage: &[i32],
-                dst_stage: &mut [i32],
-                src_offs: &[usize],
-                dst_offs: &[usize],
-                len: usize,
-            ) {
-                let p_len = len * 2;
-                for (&so, &doff) in src_offs.iter().zip(dst_offs) {
-                    let (a, b) = src_stage[so..so + p_len].split_at(len);
-                    $gz_i32(a, b, &mut dst_stage[doff..doff + len]);
-                }
-            }
-
-            #[allow(clippy::used_underscore_binding, clippy::too_many_arguments)]
-            #[archmage::attune(wrap, import_intrinsics)]
-            pub(crate) fn g_rep_zero_f32_finite_batch(
-                _token: $tok,
-                src_stage: &[f32],
-                beta_stage: &[u8],
-                dst_stage: &mut [f32],
-                src_offs: &[usize],
-                beta_offs: &[usize],
-                dst_offs: &[usize],
-                len: usize,
-            ) {
-                let p_len = len * 2;
-                for ((&so, &bo), &doff) in src_offs.iter().zip(beta_offs).zip(dst_offs) {
-                    let (a, b) = src_stage[so..so + p_len].split_at(len);
-                    let d = &mut dst_stage[doff..doff + len];
-                    if (beta_stage[bo] & 1) == 0 {
-                        $gz_f32(a, b, d);
-                    } else {
-                        $gn_f32(a, b, d);
-                    }
-                }
-            }
-
-            #[allow(clippy::used_underscore_binding, clippy::too_many_arguments)]
-            #[archmage::attune(wrap, import_intrinsics)]
-            pub(crate) fn g_rep_zero_i32_finite_batch(
-                _token: $tok,
-                src_stage: &[i32],
-                beta_stage: &[u8],
-                dst_stage: &mut [i32],
-                src_offs: &[usize],
-                beta_offs: &[usize],
-                dst_offs: &[usize],
-                len: usize,
-            ) {
-                let p_len = len * 2;
-                for ((&so, &bo), &doff) in src_offs.iter().zip(beta_offs).zip(dst_offs) {
-                    let (a, b) = src_stage[so..so + p_len].split_at(len);
-                    let d = &mut dst_stage[doff..doff + len];
-                    if (beta_stage[bo] & 1) == 0 {
-                        $gz_i32(a, b, d);
-                    } else {
-                        $gn_i32(a, b, d);
-                    }
-                }
-            }
-
-            #[allow(clippy::used_underscore_binding)]
-            #[archmage::attune(wrap, import_intrinsics)]
-            pub(crate) fn rate0_zero_f_and_g_zero_f32_batch(
-                _token: $tok,
-                src_stage: &[f32],
-                dst_stage: &mut [f32],
-                src_offs: &[usize],
-                dst_offs: &[usize],
-                len: usize,
-                costs_out: &mut [f64],
-            ) {
-                let p_len = len * 2;
-                for ((&so, &doff), cost) in src_offs.iter().zip(dst_offs).zip(costs_out) {
-                    let (a, b) = src_stage[so..so + p_len].split_at(len);
-                    *cost = $r0_f32(a, b, &mut dst_stage[doff..doff + len]);
-                }
-            }
-
-            #[allow(clippy::used_underscore_binding)]
-            #[archmage::attune(wrap, import_intrinsics)]
-            pub(crate) fn rate0_zero_f_and_g_zero_i32_batch(
-                _token: $tok,
-                src_stage: &[i32],
-                dst_stage: &mut [i32],
-                src_offs: &[usize],
-                dst_offs: &[usize],
-                len: usize,
-                costs_out: &mut [u64],
-            ) {
-                let p_len = len * 2;
-                for ((&so, &doff), cost) in src_offs.iter().zip(dst_offs).zip(costs_out) {
-                    let (a, b) = src_stage[so..so + p_len].split_at(len);
-                    *cost = $r0_i32(a, b, &mut dst_stage[doff..doff + len]);
-                }
-            }
-
-            #[allow(clippy::used_underscore_binding)]
-            #[archmage::attune(wrap, import_intrinsics)]
-            pub(crate) fn rep_costs_f32_finite_batch(
-                _token: $tok,
-                src_stage: &[f32],
-                src_offs: &[usize],
-                beta0: Option<&[u8]>,
-                len: usize,
-                costs_out: &mut [(f64, f64)],
-            ) {
-                match beta0 {
-                    Some(b0) => {
-                        for (&so, dst) in src_offs.iter().zip(costs_out) {
-                            *dst = $rep_f32::<true>(&src_stage[so..so + len], b0, 0.0, 0.0);
-                        }
-                    }
-                    None => {
-                        for (&so, dst) in src_offs.iter().zip(costs_out) {
-                            *dst = $rep_f32::<false>(&src_stage[so..so + len], &[], 0.0, 0.0);
-                        }
-                    }
-                }
-            }
-
-            #[allow(clippy::used_underscore_binding)]
-            #[archmage::attune(wrap, import_intrinsics)]
-            pub(crate) fn rep_costs_i32_finite_batch(
-                _token: $tok,
-                src_stage: &[i32],
-                src_offs: &[usize],
-                beta0: Option<&[u8]>,
-                len: usize,
-                costs_out: &mut [(u64, u64)],
-            ) {
-                match beta0 {
-                    Some(b0) => {
-                        for (&so, dst) in src_offs.iter().zip(costs_out) {
-                            *dst = $rep_i32::<true>(&src_stage[so..so + len], b0);
-                        }
-                    }
-                    None => {
-                        for (&so, dst) in src_offs.iter().zip(costs_out) {
-                            *dst = $rep_i32::<false>(&src_stage[so..so + len], &[]);
-                        }
-                    }
-                }
-            }
-
-            #[allow(clippy::used_underscore_binding, clippy::too_many_arguments)]
-            #[archmage::attune(wrap, import_intrinsics)]
-            pub(crate) fn extract_top_f32_batch(
-                _token: $tok,
-                src_stage: &[f32],
-                src_offs: &[usize],
-                m: usize,
-                r: usize,
-                hard_buf: &mut [u8],
-                hard_parity_out: &mut [u8],
-                mags_out: &mut [(f64, u32)],
-            ) {
-                for ((&so, hd), (hp, mo)) in src_offs
-                    .iter()
-                    .zip(hard_buf.chunks_exact_mut(m))
-                    .zip(hard_parity_out.iter_mut().zip(mags_out.chunks_exact_mut(r)))
-                {
-                    let mut top = [u64::MAX; 5];
-                    let mut max_key = u32::MAX;
-                    let mut parity_bits = 0u32;
-                    $top_f32(
-                        &src_stage[so..so + m],
-                        hd,
-                        0,
-                        r,
-                        &mut top,
-                        &mut max_key,
-                        &mut parity_bits,
-                    );
-                    #[allow(clippy::cast_possible_truncation)]
-                    {
-                        *hp = (parity_bits.count_ones() & 1) as u8;
-                    }
-                    for (dst, &packed) in mo.iter_mut().zip(&top[..r]) {
-                        let key = (packed >> 32) as u32;
-                        #[allow(clippy::cast_possible_truncation)]
-                        let idx = packed as u32;
-                        *dst = (f64::from(f32::from_bits(key)), idx);
-                    }
-                }
-            }
-
-            #[allow(clippy::used_underscore_binding, clippy::too_many_arguments)]
-            #[archmage::attune(wrap, import_intrinsics)]
-            pub(crate) fn extract_top_i32_batch(
-                _token: $tok,
-                src_stage: &[i32],
-                src_offs: &[usize],
-                m: usize,
-                r: usize,
-                hard_buf: &mut [u8],
-                hard_parity_out: &mut [u8],
-                mags_out: &mut [(u64, u32)],
-            ) {
-                for ((&so, hd), (hp, mo)) in src_offs
-                    .iter()
-                    .zip(hard_buf.chunks_exact_mut(m))
-                    .zip(hard_parity_out.iter_mut().zip(mags_out.chunks_exact_mut(r)))
-                {
-                    let mut top = [u64::MAX; 5];
-                    let mut max_key = u32::MAX;
-                    let mut parity_bits = 0u32;
-                    $top_i32(
-                        &src_stage[so..so + m],
-                        hd,
-                        0,
-                        r,
-                        &mut top,
-                        &mut max_key,
-                        &mut parity_bits,
-                    );
-                    #[allow(clippy::cast_possible_truncation)]
-                    {
-                        *hp = (parity_bits.count_ones() & 1) as u8;
-                    }
-                    for (dst, &packed) in mo.iter_mut().zip(&top[..r]) {
-                        let key = (packed >> 32) as u32;
-                        #[allow(clippy::cast_possible_truncation)]
-                        let idx = packed as u32;
-                        *dst = (u64::from(key), idx);
-                    }
-                }
-            }
-        }
-    };
-}
-
-#[inline]
-#[archmage::attune(v1, import_intrinsics)]
-fn rate0_zero_f_and_g_zero_f32_v1_top(a: &[f32], b: &[f32], dst: &mut [f32]) -> f64 {
-    rate0_zero_f_cost_and_g_zero_f32_v1_body(a, b, dst, 0.0)
-}
-
-#[inline]
-#[archmage::attune(v3, import_intrinsics)]
-fn rate0_zero_f_and_g_zero_f32_v3_top(a: &[f32], b: &[f32], dst: &mut [f32]) -> f64 {
-    rate0_zero_f_cost_and_g_zero_f32_v3_body(a, b, dst, 0.0)
-}
 
 #[cfg(feature = "simd512")]
 #[inline]
 #[archmage::attune(v4, import_intrinsics)]
-fn extract_top_f32_v4_entry(
+pub(super) fn extract_top_f32_v4_entry(
     llrs: &[f32],
     hard_out: &mut [u8],
     _base: usize,
     r: usize,
-    top: &mut [u64; 5],
+    top: &mut [u64; MAX_TOP_R],
     max_key: &mut u32,
     parity_bits: &mut u32,
 ) {
@@ -2900,12 +2671,12 @@ fn extract_top_f32_v4_entry(
 #[cfg(feature = "simd512")]
 #[inline]
 #[archmage::attune(v4, import_intrinsics)]
-fn extract_top_i32_v4_entry(
+pub(super) fn extract_top_i32_v4_entry(
     llrs: &[i32],
     hard_out: &mut [u8],
     _base: usize,
     r: usize,
-    top: &mut [u64; 5],
+    top: &mut [u64; MAX_TOP_R],
     max_key: &mut u32,
     parity_bits: &mut u32,
 ) {
@@ -2916,79 +2687,812 @@ fn extract_top_i32_v4_entry(
     }
 }
 
-define_batch_wrappers!(
-    X64V1Token,
-    batch_v1,
-    f_min_sum_f32_v1_body,
-    f_min_sum_i32_v1_body,
-    g_f32_finite_v1_body,
-    g_i32_finite_v1_body,
-    g_zero_f32_finite_v1_body,
-    g_zero_i32_finite_v1_body,
-    g_neg_f32_finite_v1_body,
-    g_neg_i32_finite_v1_body,
-    rate0_zero_f_and_g_zero_f32_v1_top,
-    rate0_zero_f_cost_and_g_zero_i32_v1_body,
-    rep_costs_f32_finite_v1_body_opt,
-    rep_costs_i32_finite_v1_body_opt,
-    extract_top_f32_v1_tail,
-    extract_top_i32_v1_tail
-);
+// ============================================================================
+// Baseline-ABI `#[attune(wrap)]` helpers for zero-`vzeroupper` tree recursion
+// ============================================================================
 
-define_batch_wrappers!(
-    X64V2Token,
-    batch_v2,
-    f_min_sum_f32_v1_body,
-    f_min_sum_i32_v2_body,
-    g_f32_finite_v2_body,
-    g_i32_finite_v2_body,
-    g_zero_f32_finite_v1_body,
-    g_zero_i32_finite_v1_body,
-    g_neg_f32_finite_v1_body,
-    g_neg_i32_finite_v1_body,
-    rate0_zero_f_and_g_zero_f32_v1_top,
-    rate0_zero_f_cost_and_g_zero_i32_v2_body,
-    rep_costs_f32_finite_v2_body_opt,
-    rep_costs_i32_finite_v2_body_opt,
-    extract_top_f32_v1_tail,
-    extract_top_i32_v2_tail
-);
+#[allow(clippy::used_underscore_binding)]
+#[archmage::attune(wrap, import_intrinsics)]
+pub(crate) fn g_neg_i32_finite_v1(_token: X64V1Token, a: &[i32], b: &[i32], dst: &mut [i32]) {
+    g_neg_i32_finite_v1_body(a, b, dst);
+}
+#[allow(clippy::used_underscore_binding)]
+#[archmage::attune(wrap, import_intrinsics)]
+pub(crate) fn g_neg_f32_finite_v1(_token: X64V1Token, a: &[f32], b: &[f32], dst: &mut [f32]) {
+    g_neg_f32_finite_v1_body(a, b, dst);
+}
+#[allow(clippy::used_underscore_binding)]
+#[archmage::attune(wrap, import_intrinsics)]
+pub(crate) fn g_neg_i32_finite_v3(_token: X64V3Token, a: &[i32], b: &[i32], dst: &mut [i32]) {
+    g_neg_i32_finite_v3_body(a, b, dst);
+}
+#[allow(clippy::used_underscore_binding)]
+#[archmage::attune(wrap, import_intrinsics)]
+pub(crate) fn g_neg_f32_finite_v3(_token: X64V3Token, a: &[f32], b: &[f32], dst: &mut [f32]) {
+    g_neg_f32_finite_v3_body(a, b, dst);
+}
+#[cfg(feature = "simd512")]
+#[allow(clippy::used_underscore_binding)]
+#[archmage::attune(wrap, import_intrinsics)]
+pub(crate) fn g_neg_i32_finite_v4(_token: X64V4Token, a: &[i32], b: &[i32], dst: &mut [i32]) {
+    g_neg_i32_finite_v4_body(a, b, dst);
+}
+#[cfg(feature = "simd512")]
+#[allow(clippy::used_underscore_binding)]
+#[archmage::attune(wrap, import_intrinsics)]
+pub(crate) fn g_neg_f32_finite_v4(_token: X64V4Token, a: &[f32], b: &[f32], dst: &mut [f32]) {
+    g_neg_f32_finite_v4_body(a, b, dst);
+}
 
-define_batch_wrappers!(
-    X64V3Token,
-    batch_v3,
-    f_min_sum_f32_v3_body,
-    f_min_sum_i32_v3_body,
-    g_f32_finite_v3_body,
-    g_i32_finite_v3_body,
-    g_zero_f32_finite_v3_body,
-    g_zero_i32_finite_v3_body,
-    g_neg_f32_finite_v3_body,
-    g_neg_i32_finite_v3_body,
-    rate0_zero_f_and_g_zero_f32_v3_top,
-    rate0_zero_f_cost_and_g_zero_i32_v3_body,
-    rep_costs_f32_finite_v3_body_opt,
-    rep_costs_i32_finite_v3_body_opt,
-    extract_top_f32_v3_tail,
-    extract_top_i32_v3_tail
-);
+#[allow(clippy::used_underscore_binding)]
+#[archmage::attune(wrap, import_intrinsics)]
+pub(crate) fn rep_costs_i32_zero_beta0_v1(_token: X64V1Token, llrs: &[i32]) -> (u64, u64) {
+    rep_costs_i32_finite_v1_body_opt::<false>(llrs, &[])
+}
+#[allow(clippy::used_underscore_binding)]
+#[archmage::attune(wrap, import_intrinsics)]
+pub(crate) fn rep_costs_f32_zero_beta0_v1(_token: X64V1Token, llrs: &[f32]) -> (f64, f64) {
+    rep_costs_f32_finite_v1_body_opt::<false>(llrs, &[], 0.0, 0.0)
+}
+#[allow(clippy::used_underscore_binding)]
+#[archmage::attune(wrap, import_intrinsics)]
+pub(crate) fn rep_costs_i32_zero_beta0_v2(_token: X64V2Token, llrs: &[i32]) -> (u64, u64) {
+    rep_costs_i32_finite_v2_body_opt::<false>(llrs, &[])
+}
+#[allow(clippy::used_underscore_binding)]
+#[archmage::attune(wrap, import_intrinsics)]
+pub(crate) fn rep_costs_f32_zero_beta0_v2(_token: X64V2Token, llrs: &[f32]) -> (f64, f64) {
+    rep_costs_f32_finite_v2_body_opt::<false>(llrs, &[], 0.0, 0.0)
+}
+#[allow(clippy::used_underscore_binding)]
+#[archmage::attune(wrap, import_intrinsics)]
+pub(crate) fn rep_costs_i32_zero_beta0_v3(_token: X64V3Token, llrs: &[i32]) -> (u64, u64) {
+    rep_costs_i32_finite_v3_body_opt::<false>(llrs, &[])
+}
+#[allow(clippy::used_underscore_binding)]
+#[archmage::attune(wrap, import_intrinsics)]
+pub(crate) fn rep_costs_f32_zero_beta0_v3(_token: X64V3Token, llrs: &[f32]) -> (f64, f64) {
+    rep_costs_f32_finite_v3_body_opt::<false>(llrs, &[], 0.0, 0.0)
+}
+#[cfg(feature = "simd512")]
+#[allow(clippy::used_underscore_binding)]
+#[archmage::attune(wrap, import_intrinsics)]
+pub(crate) fn rep_costs_i32_zero_beta0_v4(_token: X64V4Token, llrs: &[i32]) -> (u64, u64) {
+    rep_costs_i32_finite_v4_body_opt::<false>(llrs, &[])
+}
+#[cfg(feature = "simd512")]
+#[allow(clippy::used_underscore_binding)]
+#[archmage::attune(wrap, import_intrinsics)]
+pub(crate) fn rep_costs_f32_zero_beta0_v4(_token: X64V4Token, llrs: &[f32]) -> (f64, f64) {
+    rep_costs_f32_finite_v4_body_opt::<false>(llrs, &[], 0.0, 0.0)
+}
+
+#[allow(clippy::used_underscore_binding, clippy::too_many_arguments)]
+#[archmage::attune(wrap, import_intrinsics)]
+pub(crate) fn extract_top_i32_batch_v1(
+    _token: X64V1Token,
+    src_stage: &[i32],
+    src_offs: &[usize],
+    m: usize,
+    r: usize,
+    hard_buf: &mut [u8],
+    hard_parity_out: &mut [u8],
+    mags_out: &mut [(u64, u32)],
+) {
+    for ((&so, hd), (hp, mo)) in src_offs
+        .iter()
+        .zip(hard_buf.chunks_exact_mut(m))
+        .zip(hard_parity_out.iter_mut().zip(mags_out.chunks_exact_mut(r)))
+    {
+        let mut top = [u64::MAX; MAX_TOP_R];
+        let mut max_key = u32::MAX;
+        let mut parity_bits = 0u32;
+        extract_top_i32_v1_tail(
+            &src_stage[so..so + m],
+            hd,
+            0,
+            r,
+            &mut top,
+            &mut max_key,
+            &mut parity_bits,
+        );
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            *hp = (parity_bits.count_ones() & 1) as u8;
+        }
+        for (dst, &packed) in mo.iter_mut().zip(&top[..r]) {
+            #[allow(clippy::cast_possible_truncation)]
+            {
+                *dst = (u64::from((packed >> 32) as u32), packed as u32);
+            }
+        }
+    }
+}
+
+#[allow(clippy::used_underscore_binding, clippy::too_many_arguments)]
+#[archmage::attune(wrap, import_intrinsics)]
+pub(crate) fn extract_top_f32_batch_v1(
+    _token: X64V1Token,
+    src_stage: &[f32],
+    src_offs: &[usize],
+    m: usize,
+    r: usize,
+    hard_buf: &mut [u8],
+    hard_parity_out: &mut [u8],
+    mags_out: &mut [(f64, u32)],
+) {
+    for ((&so, hd), (hp, mo)) in src_offs
+        .iter()
+        .zip(hard_buf.chunks_exact_mut(m))
+        .zip(hard_parity_out.iter_mut().zip(mags_out.chunks_exact_mut(r)))
+    {
+        let mut top = [u64::MAX; MAX_TOP_R];
+        let mut max_key = u32::MAX;
+        let mut parity_bits = 0u32;
+        extract_top_f32_v1_tail(
+            &src_stage[so..so + m],
+            hd,
+            0,
+            r,
+            &mut top,
+            &mut max_key,
+            &mut parity_bits,
+        );
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            *hp = (parity_bits.count_ones() & 1) as u8;
+        }
+        for (dst, &packed) in mo.iter_mut().zip(&top[..r]) {
+            #[allow(clippy::cast_possible_truncation)]
+            {
+                *dst = (
+                    f64::from(f32::from_bits((packed >> 32) as u32)),
+                    packed as u32,
+                );
+            }
+        }
+    }
+}
+
+#[allow(clippy::used_underscore_binding, clippy::too_many_arguments)]
+#[archmage::attune(wrap, import_intrinsics)]
+pub(crate) fn extract_top_i32_batch_v2(
+    _token: X64V2Token,
+    src_stage: &[i32],
+    src_offs: &[usize],
+    m: usize,
+    r: usize,
+    hard_buf: &mut [u8],
+    hard_parity_out: &mut [u8],
+    mags_out: &mut [(u64, u32)],
+) {
+    for ((&so, hd), (hp, mo)) in src_offs
+        .iter()
+        .zip(hard_buf.chunks_exact_mut(m))
+        .zip(hard_parity_out.iter_mut().zip(mags_out.chunks_exact_mut(r)))
+    {
+        let mut top = [u64::MAX; MAX_TOP_R];
+        let mut max_key = u32::MAX;
+        let mut parity_bits = 0u32;
+        extract_top_i32_v2_tail(
+            &src_stage[so..so + m],
+            hd,
+            0,
+            r,
+            &mut top,
+            &mut max_key,
+            &mut parity_bits,
+        );
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            *hp = (parity_bits.count_ones() & 1) as u8;
+        }
+        for (dst, &packed) in mo.iter_mut().zip(&top[..r]) {
+            #[allow(clippy::cast_possible_truncation)]
+            {
+                *dst = (u64::from((packed >> 32) as u32), packed as u32);
+            }
+        }
+    }
+}
+
+pub(crate) mod batch_v3 {
+    use super::*;
+
+    #[allow(clippy::used_underscore_binding)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn f_min_sum_i32(
+        _t: X64V3Token,
+        s: &[i32],
+        d: &mut [i32],
+        so: &[usize],
+        doff: &[usize],
+        len: usize,
+    ) {
+        for (&i, &o) in so.iter().zip(doff) {
+            let (a, b) = s[i..i + len * 2].split_at(len);
+            f_min_sum_i32_v3_body(a, b, &mut d[o..o + len]);
+        }
+    }
+    #[allow(clippy::used_underscore_binding, clippy::too_many_arguments)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn g_i32_finite(
+        _t: X64V3Token,
+        s: &[i32],
+        bt: &[u8],
+        d: &mut [i32],
+        so: &[usize],
+        bo: &[usize],
+        doff: &[usize],
+        len: usize,
+    ) {
+        for ((&i, &bi), &o) in so.iter().zip(bo).zip(doff) {
+            let (a, b) = s[i..i + len * 2].split_at(len);
+            g_i32_finite_v3_body(a, b, &bt[bi..bi + len], &mut d[o..o + len]);
+        }
+    }
+    #[allow(clippy::used_underscore_binding)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn g_zero_i32_finite(
+        _t: X64V3Token,
+        s: &[i32],
+        d: &mut [i32],
+        so: &[usize],
+        doff: &[usize],
+        len: usize,
+    ) {
+        for (&i, &o) in so.iter().zip(doff) {
+            let (a, b) = s[i..i + len * 2].split_at(len);
+            g_zero_i32_finite_v3_body(a, b, &mut d[o..o + len]);
+        }
+    }
+    #[allow(clippy::used_underscore_binding, clippy::too_many_arguments)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn g_rep_zero_i32_finite(
+        _t: X64V3Token,
+        s: &[i32],
+        bt: &[u8],
+        d: &mut [i32],
+        so: &[usize],
+        bo: &[usize],
+        doff: &[usize],
+        len: usize,
+    ) {
+        for ((&i, &bi), &o) in so.iter().zip(bo).zip(doff) {
+            let (a, b) = s[i..i + len * 2].split_at(len);
+            let dst = &mut d[o..o + len];
+            if (bt[bi] & 1) == 0 {
+                g_zero_i32_finite_v3_body(a, b, dst);
+            } else {
+                g_neg_i32_finite_v3_body(a, b, dst);
+            }
+        }
+    }
+    #[allow(clippy::used_underscore_binding)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn rate0_zero_f_and_g_zero_i32(
+        _t: X64V3Token,
+        s: &[i32],
+        d: &mut [i32],
+        so: &[usize],
+        doff: &[usize],
+        len: usize,
+        c: &mut [u64],
+    ) {
+        for ((&i, &o), co) in so.iter().zip(doff).zip(c) {
+            let (a, b) = s[i..i + len * 2].split_at(len);
+            *co = rate0_zero_f_cost_and_g_zero_i32_v3_body(a, b, &mut d[o..o + len]);
+        }
+    }
+    #[allow(clippy::used_underscore_binding)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn rep_costs_i32_finite(
+        _t: X64V3Token,
+        s: &[i32],
+        so: &[usize],
+        b0: Option<&[u8]>,
+        len: usize,
+        c: &mut [(u64, u64)],
+    ) {
+        if let Some(bt) = b0 {
+            for (&i, co) in so.iter().zip(c) {
+                *co = rep_costs_i32_finite_v3_body_opt::<true>(&s[i..i + len], bt);
+            }
+        } else {
+            for (&i, co) in so.iter().zip(c) {
+                *co = rep_costs_i32_finite_v3_body_opt::<false>(&s[i..i + len], &[]);
+            }
+        }
+    }
+    #[allow(clippy::used_underscore_binding, clippy::too_many_arguments)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn extract_top_i32(
+        _t: X64V3Token,
+        src_stage: &[i32],
+        src_offs: &[usize],
+        m: usize,
+        r: usize,
+        hard_buf: &mut [u8],
+        hard_parity_out: &mut [u8],
+        mags_out: &mut [(u64, u32)],
+    ) {
+        for ((&so, hd), (hp, mo)) in src_offs
+            .iter()
+            .zip(hard_buf.chunks_exact_mut(m))
+            .zip(hard_parity_out.iter_mut().zip(mags_out.chunks_exact_mut(r)))
+        {
+            let mut top = [u64::MAX; MAX_TOP_R];
+            let mut max_key = u32::MAX;
+            let mut parity_bits = 0u32;
+            extract_top_i32_v3_tail(
+                &src_stage[so..so + m],
+                hd,
+                0,
+                r,
+                &mut top,
+                &mut max_key,
+                &mut parity_bits,
+            );
+            #[allow(clippy::cast_possible_truncation)]
+            {
+                *hp = (parity_bits.count_ones() & 1) as u8;
+            }
+            for (dst, &packed) in mo.iter_mut().zip(&top[..r]) {
+                #[allow(clippy::cast_possible_truncation)]
+                {
+                    *dst = (u64::from((packed >> 32) as u32), packed as u32);
+                }
+            }
+        }
+    }
+    #[allow(clippy::used_underscore_binding)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn f_min_sum_f32(
+        _t: X64V3Token,
+        s: &[f32],
+        d: &mut [f32],
+        so: &[usize],
+        doff: &[usize],
+        len: usize,
+    ) {
+        for (&i, &o) in so.iter().zip(doff) {
+            let (a, b) = s[i..i + len * 2].split_at(len);
+            f_min_sum_f32_v3_body(a, b, &mut d[o..o + len]);
+        }
+    }
+    #[allow(clippy::used_underscore_binding, clippy::too_many_arguments)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn g_f32_finite(
+        _t: X64V3Token,
+        s: &[f32],
+        bt: &[u8],
+        d: &mut [f32],
+        so: &[usize],
+        bo: &[usize],
+        doff: &[usize],
+        len: usize,
+    ) {
+        for ((&i, &bi), &o) in so.iter().zip(bo).zip(doff) {
+            let (a, b) = s[i..i + len * 2].split_at(len);
+            g_f32_finite_v3_body(a, b, &bt[bi..bi + len], &mut d[o..o + len]);
+        }
+    }
+    #[allow(clippy::used_underscore_binding)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn g_zero_f32_finite(
+        _t: X64V3Token,
+        s: &[f32],
+        d: &mut [f32],
+        so: &[usize],
+        doff: &[usize],
+        len: usize,
+    ) {
+        for (&i, &o) in so.iter().zip(doff) {
+            let (a, b) = s[i..i + len * 2].split_at(len);
+            g_zero_f32_finite_v3_body(a, b, &mut d[o..o + len]);
+        }
+    }
+    #[allow(clippy::used_underscore_binding, clippy::too_many_arguments)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn g_rep_zero_f32_finite(
+        _t: X64V3Token,
+        s: &[f32],
+        bt: &[u8],
+        d: &mut [f32],
+        so: &[usize],
+        bo: &[usize],
+        doff: &[usize],
+        len: usize,
+    ) {
+        for ((&i, &bi), &o) in so.iter().zip(bo).zip(doff) {
+            let (a, b) = s[i..i + len * 2].split_at(len);
+            let dst = &mut d[o..o + len];
+            if (bt[bi] & 1) == 0 {
+                g_zero_f32_finite_v3_body(a, b, dst);
+            } else {
+                g_neg_f32_finite_v3_body(a, b, dst);
+            }
+        }
+    }
+    #[allow(clippy::used_underscore_binding)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn rate0_zero_f_and_g_zero_f32(
+        _t: X64V3Token,
+        s: &[f32],
+        d: &mut [f32],
+        so: &[usize],
+        doff: &[usize],
+        len: usize,
+        c: &mut [f64],
+    ) {
+        for ((&i, &o), co) in so.iter().zip(doff).zip(c) {
+            let (a, b) = s[i..i + len * 2].split_at(len);
+            *co = rate0_zero_f_cost_and_g_zero_f32_v3_body(a, b, &mut d[o..o + len], 0.0);
+        }
+    }
+    #[allow(clippy::used_underscore_binding)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn rep_costs_f32_finite(
+        _t: X64V3Token,
+        s: &[f32],
+        so: &[usize],
+        b0: Option<&[u8]>,
+        len: usize,
+        c: &mut [(f64, f64)],
+    ) {
+        if let Some(bt) = b0 {
+            for (&i, co) in so.iter().zip(c) {
+                *co = rep_costs_f32_finite_v3_body_opt::<true>(&s[i..i + len], bt, 0.0, 0.0);
+            }
+        } else {
+            for (&i, co) in so.iter().zip(c) {
+                *co = rep_costs_f32_finite_v3_body_opt::<false>(&s[i..i + len], &[], 0.0, 0.0);
+            }
+        }
+    }
+    #[allow(clippy::used_underscore_binding, clippy::too_many_arguments)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn extract_top_f32(
+        _t: X64V3Token,
+        src_stage: &[f32],
+        src_offs: &[usize],
+        m: usize,
+        r: usize,
+        hard_buf: &mut [u8],
+        hard_parity_out: &mut [u8],
+        mags_out: &mut [(f64, u32)],
+    ) {
+        for ((&so, hd), (hp, mo)) in src_offs
+            .iter()
+            .zip(hard_buf.chunks_exact_mut(m))
+            .zip(hard_parity_out.iter_mut().zip(mags_out.chunks_exact_mut(r)))
+        {
+            let mut top = [u64::MAX; MAX_TOP_R];
+            let mut max_key = u32::MAX;
+            let mut parity_bits = 0u32;
+            extract_top_f32_v3_tail(
+                &src_stage[so..so + m],
+                hd,
+                0,
+                r,
+                &mut top,
+                &mut max_key,
+                &mut parity_bits,
+            );
+            #[allow(clippy::cast_possible_truncation)]
+            {
+                *hp = (parity_bits.count_ones() & 1) as u8;
+            }
+            for (dst, &packed) in mo.iter_mut().zip(&top[..r]) {
+                #[allow(clippy::cast_possible_truncation)]
+                {
+                    *dst = (
+                        f64::from(f32::from_bits((packed >> 32) as u32)),
+                        packed as u32,
+                    );
+                }
+            }
+        }
+    }
+}
 
 #[cfg(feature = "simd512")]
-define_batch_wrappers!(
-    X64V4Token,
-    batch_v4,
-    f_min_sum_f32_v4_body,
-    f_min_sum_i32_v4_body,
-    g_f32_finite_v4_body,
-    g_i32_finite_v4_body,
-    g_zero_f32_finite_v4_body,
-    g_zero_i32_finite_v4_body,
-    g_neg_f32_finite_v4_body,
-    g_neg_i32_finite_v4_body,
-    rate0_zero_f_cost_and_g_zero_f32_v4_body,
-    rate0_zero_f_cost_and_g_zero_i32_v4_body,
-    rep_costs_f32_finite_v4_body_opt,
-    rep_costs_i32_finite_v4_body_opt,
-    extract_top_f32_v4_entry,
-    extract_top_i32_v4_entry
-);
+pub(crate) mod batch_v4 {
+    use super::*;
+
+    #[allow(clippy::used_underscore_binding)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn f_min_sum_i32(
+        _t: X64V4Token,
+        s: &[i32],
+        d: &mut [i32],
+        so: &[usize],
+        doff: &[usize],
+        len: usize,
+    ) {
+        for (&i, &o) in so.iter().zip(doff) {
+            let (a, b) = s[i..i + len * 2].split_at(len);
+            f_min_sum_i32_v4_body(a, b, &mut d[o..o + len]);
+        }
+    }
+    #[allow(clippy::used_underscore_binding, clippy::too_many_arguments)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn g_i32_finite(
+        _t: X64V4Token,
+        s: &[i32],
+        bt: &[u8],
+        d: &mut [i32],
+        so: &[usize],
+        bo: &[usize],
+        doff: &[usize],
+        len: usize,
+    ) {
+        for ((&i, &bi), &o) in so.iter().zip(bo).zip(doff) {
+            let (a, b) = s[i..i + len * 2].split_at(len);
+            g_i32_finite_v4_body(a, b, &bt[bi..bi + len], &mut d[o..o + len]);
+        }
+    }
+    #[allow(clippy::used_underscore_binding)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn g_zero_i32_finite(
+        _t: X64V4Token,
+        s: &[i32],
+        d: &mut [i32],
+        so: &[usize],
+        doff: &[usize],
+        len: usize,
+    ) {
+        for (&i, &o) in so.iter().zip(doff) {
+            let (a, b) = s[i..i + len * 2].split_at(len);
+            g_zero_i32_finite_v4_body(a, b, &mut d[o..o + len]);
+        }
+    }
+    #[allow(clippy::used_underscore_binding, clippy::too_many_arguments)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn g_rep_zero_i32_finite(
+        _t: X64V4Token,
+        s: &[i32],
+        bt: &[u8],
+        d: &mut [i32],
+        so: &[usize],
+        bo: &[usize],
+        doff: &[usize],
+        len: usize,
+    ) {
+        for ((&i, &bi), &o) in so.iter().zip(bo).zip(doff) {
+            let (a, b) = s[i..i + len * 2].split_at(len);
+            let dst = &mut d[o..o + len];
+            if (bt[bi] & 1) == 0 {
+                g_zero_i32_finite_v4_body(a, b, dst);
+            } else {
+                g_neg_i32_finite_v4_body(a, b, dst);
+            }
+        }
+    }
+    #[allow(clippy::used_underscore_binding)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn rate0_zero_f_and_g_zero_i32(
+        _t: X64V4Token,
+        s: &[i32],
+        d: &mut [i32],
+        so: &[usize],
+        doff: &[usize],
+        len: usize,
+        c: &mut [u64],
+    ) {
+        for ((&i, &o), co) in so.iter().zip(doff).zip(c) {
+            let (a, b) = s[i..i + len * 2].split_at(len);
+            *co = rate0_zero_f_cost_and_g_zero_i32_v4_body(a, b, &mut d[o..o + len]);
+        }
+    }
+    #[allow(clippy::used_underscore_binding)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn rep_costs_i32_finite(
+        _t: X64V4Token,
+        s: &[i32],
+        so: &[usize],
+        b0: Option<&[u8]>,
+        len: usize,
+        c: &mut [(u64, u64)],
+    ) {
+        if let Some(bt) = b0 {
+            for (&i, co) in so.iter().zip(c) {
+                *co = rep_costs_i32_finite_v4_body_opt::<true>(&s[i..i + len], bt);
+            }
+        } else {
+            for (&i, co) in so.iter().zip(c) {
+                *co = rep_costs_i32_finite_v4_body_opt::<false>(&s[i..i + len], &[]);
+            }
+        }
+    }
+    #[allow(clippy::used_underscore_binding, clippy::too_many_arguments)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn extract_top_i32(
+        _t: X64V4Token,
+        src_stage: &[i32],
+        src_offs: &[usize],
+        m: usize,
+        r: usize,
+        hard_buf: &mut [u8],
+        hard_parity_out: &mut [u8],
+        mags_out: &mut [(u64, u32)],
+    ) {
+        for ((&so, hd), (hp, mo)) in src_offs
+            .iter()
+            .zip(hard_buf.chunks_exact_mut(m))
+            .zip(hard_parity_out.iter_mut().zip(mags_out.chunks_exact_mut(r)))
+        {
+            let mut top = [u64::MAX; MAX_TOP_R];
+            let mut max_key = u32::MAX;
+            let mut parity_bits = 0u32;
+            extract_top_i32_v4_entry(
+                &src_stage[so..so + m],
+                hd,
+                0,
+                r,
+                &mut top,
+                &mut max_key,
+                &mut parity_bits,
+            );
+            #[allow(clippy::cast_possible_truncation)]
+            {
+                *hp = (parity_bits.count_ones() & 1) as u8;
+            }
+            for (dst, &packed) in mo.iter_mut().zip(&top[..r]) {
+                #[allow(clippy::cast_possible_truncation)]
+                {
+                    *dst = (u64::from((packed >> 32) as u32), packed as u32);
+                }
+            }
+        }
+    }
+    #[allow(clippy::used_underscore_binding)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn f_min_sum_f32(
+        _t: X64V4Token,
+        s: &[f32],
+        d: &mut [f32],
+        so: &[usize],
+        doff: &[usize],
+        len: usize,
+    ) {
+        for (&i, &o) in so.iter().zip(doff) {
+            let (a, b) = s[i..i + len * 2].split_at(len);
+            f_min_sum_f32_v4_body(a, b, &mut d[o..o + len]);
+        }
+    }
+    #[allow(clippy::used_underscore_binding, clippy::too_many_arguments)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn g_f32_finite(
+        _t: X64V4Token,
+        s: &[f32],
+        bt: &[u8],
+        d: &mut [f32],
+        so: &[usize],
+        bo: &[usize],
+        doff: &[usize],
+        len: usize,
+    ) {
+        for ((&i, &bi), &o) in so.iter().zip(bo).zip(doff) {
+            let (a, b) = s[i..i + len * 2].split_at(len);
+            g_f32_finite_v4_body(a, b, &bt[bi..bi + len], &mut d[o..o + len]);
+        }
+    }
+    #[allow(clippy::used_underscore_binding)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn g_zero_f32_finite(
+        _t: X64V4Token,
+        s: &[f32],
+        d: &mut [f32],
+        so: &[usize],
+        doff: &[usize],
+        len: usize,
+    ) {
+        for (&i, &o) in so.iter().zip(doff) {
+            let (a, b) = s[i..i + len * 2].split_at(len);
+            g_zero_f32_finite_v4_body(a, b, &mut d[o..o + len]);
+        }
+    }
+    #[allow(clippy::used_underscore_binding, clippy::too_many_arguments)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn g_rep_zero_f32_finite(
+        _t: X64V4Token,
+        s: &[f32],
+        bt: &[u8],
+        d: &mut [f32],
+        so: &[usize],
+        bo: &[usize],
+        doff: &[usize],
+        len: usize,
+    ) {
+        for ((&i, &bi), &o) in so.iter().zip(bo).zip(doff) {
+            let (a, b) = s[i..i + len * 2].split_at(len);
+            let dst = &mut d[o..o + len];
+            if (bt[bi] & 1) == 0 {
+                g_zero_f32_finite_v4_body(a, b, dst);
+            } else {
+                g_neg_f32_finite_v4_body(a, b, dst);
+            }
+        }
+    }
+    #[allow(clippy::used_underscore_binding)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn rate0_zero_f_and_g_zero_f32(
+        _t: X64V4Token,
+        s: &[f32],
+        d: &mut [f32],
+        so: &[usize],
+        doff: &[usize],
+        len: usize,
+        c: &mut [f64],
+    ) {
+        for ((&i, &o), co) in so.iter().zip(doff).zip(c) {
+            let (a, b) = s[i..i + len * 2].split_at(len);
+            *co = rate0_zero_f_cost_and_g_zero_f32_v4_body(a, b, &mut d[o..o + len]);
+        }
+    }
+    #[allow(clippy::used_underscore_binding)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn rep_costs_f32_finite(
+        _t: X64V4Token,
+        s: &[f32],
+        so: &[usize],
+        b0: Option<&[u8]>,
+        len: usize,
+        c: &mut [(f64, f64)],
+    ) {
+        if let Some(bt) = b0 {
+            for (&i, co) in so.iter().zip(c) {
+                *co = rep_costs_f32_finite_v4_body_opt::<true>(&s[i..i + len], bt, 0.0, 0.0);
+            }
+        } else {
+            for (&i, co) in so.iter().zip(c) {
+                *co = rep_costs_f32_finite_v4_body_opt::<false>(&s[i..i + len], &[], 0.0, 0.0);
+            }
+        }
+    }
+    #[allow(clippy::used_underscore_binding, clippy::too_many_arguments)]
+    #[archmage::attune(wrap, import_intrinsics)]
+    pub(crate) fn extract_top_f32(
+        _t: X64V4Token,
+        src_stage: &[f32],
+        src_offs: &[usize],
+        m: usize,
+        r: usize,
+        hard_buf: &mut [u8],
+        hard_parity_out: &mut [u8],
+        mags_out: &mut [(f64, u32)],
+    ) {
+        for ((&so, hd), (hp, mo)) in src_offs
+            .iter()
+            .zip(hard_buf.chunks_exact_mut(m))
+            .zip(hard_parity_out.iter_mut().zip(mags_out.chunks_exact_mut(r)))
+        {
+            let mut top = [u64::MAX; MAX_TOP_R];
+            let mut max_key = u32::MAX;
+            let mut parity_bits = 0u32;
+            extract_top_f32_v4_entry(
+                &src_stage[so..so + m],
+                hd,
+                0,
+                r,
+                &mut top,
+                &mut max_key,
+                &mut parity_bits,
+            );
+            #[allow(clippy::cast_possible_truncation)]
+            {
+                *hp = (parity_bits.count_ones() & 1) as u8;
+            }
+            for (dst, &packed) in mo.iter_mut().zip(&top[..r]) {
+                #[allow(clippy::cast_possible_truncation)]
+                {
+                    *dst = (
+                        f64::from(f32::from_bits((packed >> 32) as u32)),
+                        packed as u32,
+                    );
+                }
+            }
+        }
+    }
+}

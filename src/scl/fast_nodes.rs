@@ -1,5 +1,6 @@
-//! Fast-SSCL constituent shortcuts (`Rate0`, `Rep`, `Rate1`, `SPC`) with exact
-//! canonical sufficiency certificates and canonical `u`-rank restoration.
+//! Fast-SSCL constituent shortcuts (`Rate0`, `Rep`, `Rate1`, `SPC`, `Type1`, `Type2`, `Type5`)
+//! with exact canonical sufficiency certificates, in-node tie resolution (`#5`), and canonical
+//! `u`-rank restoration.
 
 use crate::scl::exec::{
     CompactFork, DecodeCtx, NodeSlice, SclDialect, cmp_compact_fork, commit_fork_survivors,
@@ -7,6 +8,7 @@ use crate::scl::exec::{
 use crate::scl::lazy::LazyBanks;
 use crate::scl::workspace::{FastCand, ForkItem, GenCand, PathState, TraceNode};
 use crate::tree::{CompiledNode, LeafKind, NodeKind, PolarTree, polar_transform_validated};
+use core::cmp::Ordering;
 
 #[derive(Clone, Copy)]
 struct FastCandMask<P> {
@@ -17,7 +19,61 @@ struct FastCandMask<P> {
     pivot_flipped: bool,
 }
 
-/// Attempt to decode a constituent node via Fast-SSCL shortcuts.
+#[derive(Clone, Copy)]
+struct TieWinner {
+    parent_lex: u16,
+    slot: u16,
+    p_idx: u16,
+    mask: u16,
+    omit_coord: u16,
+    pivot_flipped: bool,
+    u: [u8; 64],
+}
+
+#[derive(Clone, Copy)]
+struct GroupStageItem<P> {
+    pm: P,
+    parent_lex: u16,
+    parent_slot: u16,
+    p_idx: u16,
+    bits: u8,
+}
+
+const FLIPS_TYPE1: [[u8; 2]; 4] = [[0, 0], [1, 1], [1, 0], [0, 1]];
+
+const FLIPS_TYPE2: [[u8; 4]; 8] = [
+    [0, 0, 0, 0],
+    [1, 1, 1, 1],
+    [1, 0, 1, 0],
+    [0, 1, 0, 1],
+    [1, 1, 0, 0],
+    [0, 0, 1, 1],
+    [0, 1, 1, 0],
+    [1, 0, 0, 1],
+];
+
+const FLIPS_TYPE5: [[u8; 4]; 16] = [
+    [0, 0, 0, 0],
+    [1, 1, 1, 1],
+    [1, 0, 1, 0],
+    [0, 1, 0, 1],
+    [1, 1, 0, 0],
+    [0, 0, 1, 1],
+    [0, 1, 1, 0],
+    [1, 0, 0, 1],
+    [1, 0, 0, 0],
+    [0, 1, 1, 1],
+    [0, 0, 1, 0],
+    [1, 1, 0, 1],
+    [0, 1, 0, 0],
+    [1, 0, 1, 1],
+    [1, 1, 1, 0],
+    [0, 0, 0, 1],
+];
+
+const MAX_TIE_DFS_VISITS: usize = 256;
+
+/// Attempt to decode a constituent node via Fast-SSCL shortcuts when sentinels are present.
 ///
 /// Returns `true` if handled and committed into `banks` and `state`; returns
 /// `false` without mutating any state when canonical recursion is required.
@@ -32,7 +88,14 @@ pub(crate) fn try_fast_node<D: SclDialect>(
     match kind {
         NodeKind::Rate0 => try_rate0::<D>(ctx, node, banks, state),
         NodeKind::Rep => try_rep::<D>(ctx, node, banks, state),
-        NodeKind::Rate1 | NodeKind::Spc { .. } | NodeKind::Internal => false,
+        NodeKind::Rate1
+        | NodeKind::Spc { .. }
+        | NodeKind::Type1
+        | NodeKind::Type2
+        | NodeKind::Type3 { .. }
+        | NodeKind::Type4 { .. }
+        | NodeKind::Type5
+        | NodeKind::Internal => false,
     }
 }
 
@@ -97,19 +160,58 @@ fn fill_static_u_scratch(tree: &PolarTree, offset: usize, count: usize, dst: &mu
         *out = match leaf {
             LeafKind::Static(v) => v,
             LeafKind::Free | LeafKind::Dynamic { .. } => {
-                unreachable!("Rate0/Rep prefix leaves are static")
+                unreachable!("const-prefix constituent leaves are static")
             }
         };
     }
 }
 
+#[inline]
+fn group_costs_finite<D: SclDialect, const G: usize>(
+    llrs: &[D::Elem],
+    beta0: &[u8],
+) -> [[D::Pm; 2]; G] {
+    let mut costs = [[D::ZERO_PM; 2]; G];
+    for (j, (&v, &b0)) in llrs.iter().zip(beta0).enumerate() {
+        let g = j & (G - 1);
+        let mag = D::mag(v);
+        if D::hard_bit(v) != b0 {
+            costs[g][0] = D::add_pm(costs[g][0], mag);
+        } else {
+            costs[g][1] = D::add_pm(costs[g][1], mag);
+        }
+    }
+    costs
+}
+
+#[inline]
+fn write_group_beta<E: Copy, const G: usize>(
+    banks: &mut LazyBanks<'_, E>,
+    slot: usize,
+    node: NodeSlice,
+    beta0: &[u8],
+    flips: [u8; G],
+) {
+    let mut buf = [0u8; 64];
+    if node.size <= 64 {
+        for (j, (dst, &b0)) in buf[..node.size].iter_mut().zip(beta0).enumerate() {
+            *dst = b0 ^ flips[j & (G - 1)];
+        }
+        banks.write_fast_node_beta(slot, node.stage, node.side, &buf[..node.size]);
+    } else {
+        banks.write_fast_node_beta_group(slot, node.stage, node.side, beta0, flips);
+    }
+}
+
 /// Execute finite-only `Rate0` shortcut directly from precompiled node flags.
-pub(crate) fn try_rate0_finite<D: SclDialect>(
+#[inline]
+pub(crate) fn commit_rate0_finite<D: SclDialect>(
     tree: &PolarTree,
     node: NodeSlice,
     compiled: CompiledNode,
     banks: &mut LazyBanks<'_, D::Elem>,
     state: &mut PathState<D::Pm>,
+    cost_fn: impl Fn(&[D::Elem], &[u8]) -> D::Pm,
 ) {
     let const_beta = tree.const_beta(node.node_id, node.size);
     let update_u = compiled.needs_u_update() && banks.has_dynamic_pool;
@@ -120,7 +222,7 @@ pub(crate) fn try_rate0_finite<D: SclDialect>(
     for &slot in &state.active_slots {
         let s_idx = usize::from(slot);
         let llrs = banks.read_alpha(s_idx, node.stage);
-        let delta = D::rate0_cost_finite(llrs, const_beta);
+        let delta = cost_fn(llrs, const_beta);
         state.path_pm[s_idx] = D::add_pm(state.path_pm[s_idx], delta);
         if zero_beta {
             banks.write_fast_node_beta_fill(s_idx, node.stage, node.side, 0);
@@ -134,7 +236,7 @@ pub(crate) fn try_rate0_finite<D: SclDialect>(
 }
 
 #[inline]
-fn write_rep_beta<E: Copy>(
+pub(crate) fn write_rep_beta<E: Copy>(
     banks: &mut LazyBanks<'_, E>,
     slot: usize,
     node: NodeSlice,
@@ -151,17 +253,18 @@ fn write_rep_beta<E: Copy>(
     }
 }
 
-/// Execute finite-only `Rep` shortcut using batched cost evaluation and compact survivor selection.
-pub(crate) fn try_rep_finite<D: SclDialect>(
+/// Commit finite-only `Rep` survivor selection given precomputed `(c0, c1)` costs for `active <= 16`.
+#[inline]
+pub(crate) fn commit_rep_small<D: SclDialect>(
     tree: &PolarTree,
     node: NodeSlice,
     compiled: CompiledNode,
     banks: &mut LazyBanks<'_, D::Elem>,
     state: &mut PathState<D::Pm>,
+    costs: &[(D::Pm, D::Pm)],
 ) {
     let zero_beta0 = compiled.is_zero_rep_beta0();
     let beta0 = tree.const_beta(node.node_id, node.size);
-    let beta0_opt = (!zero_beta0).then_some(beta0);
     let update_u = compiled.needs_u_update() && banks.has_dynamic_pool;
     let active = state.active_slots.len();
     let list_size = state.list_size;
@@ -170,226 +273,111 @@ pub(crate) fn try_rep_finite<D: SclDialect>(
         fill_static_u_scratch(tree, node.offset, node.size - 1, &mut state.u_scratch);
     }
 
-    if active <= 16 {
-        let mut src_offs = [0usize; 16];
-        let mut costs = [(D::ZERO_PM, D::ZERO_PM); 16];
-        {
-            let src_stage =
-                banks.alpha_node_stage(node.stage, &state.active_slots, &mut src_offs[..active]);
-            D::rep_costs_batch(
-                src_stage,
-                &src_offs[..active],
-                beta0_opt,
-                node.size,
-                &mut costs[..active],
-            );
-        }
-
-        if active * 2 <= list_size {
-            let prefix_len = node.size - 1;
-            for (i, &(c0, c1)) in costs[..active].iter().enumerate() {
-                let slot = state.active_slots[i];
-                let s_idx = usize::from(slot);
-                let parent_pm = state.path_pm[s_idx];
-                let parent_lex = state.path_lex_rank[s_idx];
-                let new_slot = state.free_slots.pop().expect("active * 2 <= list_size");
-                let new_idx = usize::from(new_slot);
-
-                banks.clone_path(s_idx, new_idx);
-                state.active_slots.push(new_slot);
-
-                state.path_pm[s_idx] = D::add_pm(parent_pm, c0);
-                state.path_pm[new_idx] = D::add_pm(parent_pm, c1);
-                state.path_lex_rank[s_idx] = parent_lex * 2;
-                state.path_lex_rank[new_idx] = parent_lex * 2 + 1;
-
-                write_rep_beta(banks, s_idx, node, zero_beta0, beta0, 0);
-                write_rep_beta(banks, new_idx, node, zero_beta0, beta0, 1);
-                if update_u {
-                    state.u_scratch[prefix_len] = 0;
-                    banks.write_u_slice(s_idx, node.offset, &state.u_scratch[..node.size]);
-                    state.u_scratch[prefix_len] = 1;
-                    banks.write_u_slice(new_idx, node.offset, &state.u_scratch[..node.size]);
-                }
-            }
-            return;
-        }
-
-        let zero_fork = CompactFork {
-            pm: D::ZERO_PM,
-            lex_key: 0,
-            parent_slot: 0,
-        };
-        let mut cands = [zero_fork; 32];
-        let mut max_lo = D::ZERO_PM;
-        let mut min_hi = D::ZERO_PM;
-        for (i, (&slot, &(c0, c1))) in state.active_slots.iter().zip(&costs[..active]).enumerate() {
-            let s_idx = usize::from(slot);
-            let parent_pm = state.path_pm[s_idx];
-            let lex0 = u32::from(state.path_lex_rank[s_idx]) << 1;
-            let pm0 = D::add_pm(parent_pm, c0);
-            let pm1 = D::add_pm(parent_pm, c1);
-            let (lo, hi) = if D::lt_pm(pm1, pm0) {
-                (
-                    CompactFork {
-                        pm: pm1,
-                        lex_key: lex0 | 1,
-                        parent_slot: slot,
-                    },
-                    CompactFork {
-                        pm: pm0,
-                        lex_key: lex0,
-                        parent_slot: slot,
-                    },
-                )
-            } else {
-                (
-                    CompactFork {
-                        pm: pm0,
-                        lex_key: lex0,
-                        parent_slot: slot,
-                    },
-                    CompactFork {
-                        pm: pm1,
-                        lex_key: lex0 | 1,
-                        parent_slot: slot,
-                    },
-                )
-            };
-            if i == 0 || D::lt_pm(max_lo, lo.pm) {
-                max_lo = lo.pm;
-            }
-            if i == 0 || D::lt_pm(hi.pm, min_hi) {
-                min_hi = hi.pm;
-            }
-            cands[i] = lo;
-            cands[active + i] = hi;
-        }
-
-        let kept = list_size;
-        if active < kept || !D::lt_pm(max_lo, min_hi) {
-            cands[..active * 2].select_nth_unstable_by(kept - 1, cmp_compact_fork::<D>);
-        }
-
-        let mut lex_mask = 0u32;
-        for (i, &c) in cands[..kept].iter().enumerate() {
-            lex_mask |= 1u32 << c.lex_key;
-            state.m62.parents[i] = c.parent_slot;
-            state.m62.pms[i] = c.pm;
-            #[allow(clippy::cast_possible_truncation)]
-            {
-                state.m62.bits[i] = (c.lex_key & 1) as u8;
-            }
-        }
-        for (i, &c) in cands[..kept].iter().enumerate() {
-            let rank = (lex_mask & ((1u32 << c.lex_key) - 1)).count_ones();
-            #[allow(clippy::cast_possible_truncation)]
-            {
-                state.m62.new_lex[i] = rank as u16;
-            }
-        }
-
-        state.commit_m62(banks, kept);
-        let prefix_len = node.size - 1;
-        for i in 0..kept {
-            let target = usize::from(state.m62.targets[i]);
-            let bit = state.m62.bits[i];
-            write_rep_beta(banks, target, node, zero_beta0, beta0, bit);
-            if update_u {
-                state.u_scratch[prefix_len] = bit;
-                banks.write_u_slice(target, node.offset, &state.u_scratch[..node.size]);
-            }
-        }
-        return;
-    }
-
     if active * 2 <= list_size {
         let prefix_len = node.size - 1;
-        let mut slot_buf = [0u16; 16];
-        let mut src_offs = [0usize; 16];
-        let mut costs = [(D::ZERO_PM, D::ZERO_PM); 16];
-        let mut start = 0usize;
-        while start < active {
-            let cnt = (active - start).min(16);
-            slot_buf[..cnt].copy_from_slice(&state.active_slots[start..start + cnt]);
-            {
-                let src_stage =
-                    banks.alpha_node_stage(node.stage, &slot_buf[..cnt], &mut src_offs[..cnt]);
-                D::rep_costs_batch(
-                    src_stage,
-                    &src_offs[..cnt],
-                    beta0_opt,
-                    node.size,
-                    &mut costs[..cnt],
-                );
-            }
-            for (&slot, &(c0, c1)) in slot_buf[..cnt].iter().zip(&costs[..cnt]) {
-                let s_idx = usize::from(slot);
-                let parent_pm = state.path_pm[s_idx];
-                let parent_lex = state.path_lex_rank[s_idx];
-                let new_slot = state.free_slots.pop().expect("active * 2 <= list_size");
-                let new_idx = usize::from(new_slot);
-
-                banks.clone_path(s_idx, new_idx);
-                state.active_slots.push(new_slot);
-
-                state.path_pm[s_idx] = D::add_pm(parent_pm, c0);
-                state.path_pm[new_idx] = D::add_pm(parent_pm, c1);
-                state.path_lex_rank[s_idx] = parent_lex * 2;
-                state.path_lex_rank[new_idx] = parent_lex * 2 + 1;
-
-                write_rep_beta(banks, s_idx, node, zero_beta0, beta0, 0);
-                write_rep_beta(banks, new_idx, node, zero_beta0, beta0, 1);
-                if update_u {
-                    state.u_scratch[prefix_len] = 0;
-                    banks.write_u_slice(s_idx, node.offset, &state.u_scratch[..node.size]);
-                    state.u_scratch[prefix_len] = 1;
-                    banks.write_u_slice(new_idx, node.offset, &state.u_scratch[..node.size]);
-                }
-            }
-            start += cnt;
-        }
-        return;
-    }
-
-    state.fork.items.clear();
-    let mut src_offs = [0usize; 16];
-    let mut costs = [(D::ZERO_PM, D::ZERO_PM); 16];
-    let mut start = 0usize;
-    while start < active {
-        let cnt = (active - start).min(16);
-        let chunk = &state.active_slots[start..start + cnt];
-        {
-            let src_stage = banks.alpha_node_stage(node.stage, chunk, &mut src_offs[..cnt]);
-            D::rep_costs_batch(
-                src_stage,
-                &src_offs[..cnt],
-                beta0_opt,
-                node.size,
-                &mut costs[..cnt],
-            );
-        }
-        for (&slot, &(c0, c1)) in chunk.iter().zip(&costs[..cnt]) {
+        for (i, &(c0, c1)) in costs[..active].iter().enumerate() {
+            let slot = state.active_slots[i];
             let s_idx = usize::from(slot);
             let parent_pm = state.path_pm[s_idx];
             let parent_lex = state.path_lex_rank[s_idx];
-            state.fork.items.push(ForkItem {
-                pm: D::add_pm(parent_pm, c0),
-                parent_slot: slot,
-                parent_lex,
-                bit: 0,
-            });
-            state.fork.items.push(ForkItem {
-                pm: D::add_pm(parent_pm, c1),
-                parent_slot: slot,
-                parent_lex,
-                bit: 1,
-            });
+            let new_slot = state.free_slots.pop().expect("active * 2 <= list_size");
+            let new_idx = usize::from(new_slot);
+
+            banks.clone_path(s_idx, new_idx);
+            state.active_slots.push(new_slot);
+
+            state.path_pm[s_idx] = D::add_pm(parent_pm, c0);
+            state.path_pm[new_idx] = D::add_pm(parent_pm, c1);
+            state.path_lex_rank[s_idx] = parent_lex * 2;
+            state.path_lex_rank[new_idx] = parent_lex * 2 + 1;
+
+            write_rep_beta(banks, s_idx, node, zero_beta0, beta0, 0);
+            write_rep_beta(banks, new_idx, node, zero_beta0, beta0, 1);
+            if update_u {
+                state.u_scratch[prefix_len] = 0;
+                banks.write_u_slice(s_idx, node.offset, &state.u_scratch[..node.size]);
+                state.u_scratch[prefix_len] = 1;
+                banks.write_u_slice(new_idx, node.offset, &state.u_scratch[..node.size]);
+            }
         }
-        start += cnt;
+        return;
     }
 
-    let kept = commit_fork_survivors::<D>(banks, state);
+    let zero_fork = CompactFork {
+        pm: D::ZERO_PM,
+        lex_key: 0,
+        parent_slot: 0,
+    };
+    let mut cands = [zero_fork; 32];
+    let mut max_lo = D::ZERO_PM;
+    let mut min_hi = D::ZERO_PM;
+    for (i, (&slot, &(c0, c1))) in state.active_slots.iter().zip(&costs[..active]).enumerate() {
+        let s_idx = usize::from(slot);
+        let parent_pm = state.path_pm[s_idx];
+        let lex0 = u32::from(state.path_lex_rank[s_idx]) << 1;
+        let pm0 = D::add_pm(parent_pm, c0);
+        let pm1 = D::add_pm(parent_pm, c1);
+        let (lo, hi) = if D::lt_pm(pm1, pm0) {
+            (
+                CompactFork {
+                    pm: pm1,
+                    lex_key: lex0 | 1,
+                    parent_slot: slot,
+                },
+                CompactFork {
+                    pm: pm0,
+                    lex_key: lex0,
+                    parent_slot: slot,
+                },
+            )
+        } else {
+            (
+                CompactFork {
+                    pm: pm0,
+                    lex_key: lex0,
+                    parent_slot: slot,
+                },
+                CompactFork {
+                    pm: pm1,
+                    lex_key: lex0 | 1,
+                    parent_slot: slot,
+                },
+            )
+        };
+        if i == 0 || D::lt_pm(max_lo, lo.pm) {
+            max_lo = lo.pm;
+        }
+        if i == 0 || D::lt_pm(hi.pm, min_hi) {
+            min_hi = hi.pm;
+        }
+        cands[i] = lo;
+        cands[active + i] = hi;
+    }
+
+    let kept = list_size;
+    if active < kept || !D::lt_pm(max_lo, min_hi) {
+        cands[..active * 2].select_nth_unstable_by(kept - 1, cmp_compact_fork::<D>);
+    }
+
+    let mut lex_mask = 0u32;
+    for (i, &c) in cands[..kept].iter().enumerate() {
+        lex_mask |= 1u32 << c.lex_key;
+        state.m62.parents[i] = c.parent_slot;
+        state.m62.pms[i] = c.pm;
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            state.m62.bits[i] = (c.lex_key & 1) as u8;
+        }
+    }
+    for (i, &c) in cands[..kept].iter().enumerate() {
+        let rank = (lex_mask & ((1u32 << c.lex_key) - 1)).count_ones();
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            state.m62.new_lex[i] = rank as u16;
+        }
+    }
+
+    state.commit_m62(banks, kept);
     let prefix_len = node.size - 1;
     for i in 0..kept {
         let target = usize::from(state.m62.targets[i]);
@@ -400,6 +388,185 @@ pub(crate) fn try_rep_finite<D: SclDialect>(
             banks.write_u_slice(target, node.offset, &state.u_scratch[..node.size]);
         }
     }
+}
+
+/// Fill static prefix of `state.u_scratch` for `Rep` nodes with dynamic dependents.
+#[inline]
+pub(crate) fn prep_rep_u_scratch(
+    tree: &PolarTree,
+    node: NodeSlice,
+    compiled: CompiledNode,
+    banks: &LazyBanks<'_, impl Copy>,
+    state: &mut PathState<impl Copy>,
+) -> bool {
+    let update_u = compiled.needs_u_update() && banks.has_dynamic_pool;
+    if update_u {
+        fill_static_u_scratch(tree, node.offset, node.size - 1, &mut state.u_scratch);
+    }
+    update_u
+}
+
+/// Shared exact multi-stage canonical pruning for reduced 2/3/4-bit group nodes (`Type1`/`Type2`/`Type5`).
+#[allow(clippy::too_many_arguments)]
+fn run_group_stages<D: SclDialect, const G: usize, const KBITS: usize, const CWS: usize>(
+    tree: &PolarTree,
+    node: NodeSlice,
+    compiled: CompiledNode,
+    flips_tbl: &[[u8; G]; CWS],
+    banks: &mut LazyBanks<'_, D::Elem>,
+    state: &mut PathState<D::Pm>,
+) -> bool {
+    let active = state.active_slots.len();
+    let list_size = state.list_size;
+    if list_size > 16 || active > 16 {
+        return false;
+    }
+
+    let beta0 = tree.const_beta(node.node_id, node.size);
+    let mut cw_costs = [[D::ZERO_PM; CWS]; 16];
+    for (p_idx, &slot) in state.active_slots.iter().enumerate() {
+        let s_idx = usize::from(slot);
+        let llrs = banks.read_alpha(s_idx, node.stage);
+        let gc = group_costs_finite::<D, G>(llrs, beta0);
+        let base_pm = state.path_pm[s_idx];
+        for (cw, &flips) in flips_tbl.iter().enumerate() {
+            let mut acc = base_pm;
+            for r in 0..G {
+                acc = D::add_pm(acc, gc[r][usize::from(flips[r])]);
+            }
+            cw_costs[p_idx][cw] = acc;
+        }
+    }
+
+    let zero_item = GroupStageItem {
+        pm: D::ZERO_PM,
+        parent_lex: 0,
+        parent_slot: 0,
+        p_idx: 0,
+        bits: 0,
+    };
+    let mut curr = [zero_item; 16];
+    let mut next = [zero_item; 32];
+    let mut curr_len = active;
+    for (p_idx, &slot) in state.active_slots.iter().enumerate() {
+        let s_idx = usize::from(slot);
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            curr[p_idx] = GroupStageItem {
+                pm: state.path_pm[s_idx],
+                parent_lex: state.path_lex_rank[s_idx],
+                parent_slot: slot,
+                p_idx: p_idx as u16,
+                bits: 0,
+            };
+        }
+    }
+
+    for step in 0..KBITS {
+        let rem_bits = KBITS - 1 - step;
+        let span = 1usize << rem_bits;
+        let mut next_len = 0usize;
+        for &item in &curr[..curr_len] {
+            let p = usize::from(item.p_idx);
+            for b in 0..=1u8 {
+                let prefix = (item.bits << 1) | b;
+                let cw_start = usize::from(prefix) << rem_bits;
+                let mut min_pm = cw_costs[p][cw_start];
+                for &c_pm in &cw_costs[p][cw_start + 1..cw_start + span] {
+                    if D::lt_pm(c_pm, min_pm) {
+                        min_pm = c_pm;
+                    }
+                }
+                next[next_len] = GroupStageItem {
+                    pm: min_pm,
+                    parent_lex: item.parent_lex,
+                    parent_slot: item.parent_slot,
+                    p_idx: item.p_idx,
+                    bits: prefix,
+                };
+                next_len += 1;
+            }
+        }
+        if next_len > list_size {
+            next[..next_len].sort_unstable_by(|a, b| {
+                D::cmp_pm(a.pm, b.pm)
+                    .then_with(|| a.parent_lex.cmp(&b.parent_lex))
+                    .then_with(|| a.bits.cmp(&b.bits))
+            });
+            next_len = list_size;
+        }
+        curr[..next_len].copy_from_slice(&next[..next_len]);
+        curr_len = next_len;
+    }
+
+    // Restore dense canonical lexicographic rank `(parent_lex, bits)`.
+    curr[..curr_len].sort_unstable_by(|a, b| {
+        a.parent_lex
+            .cmp(&b.parent_lex)
+            .then_with(|| a.bits.cmp(&b.bits))
+    });
+    for (rank, item) in curr[..curr_len].iter().enumerate() {
+        state.m62.parents[rank] = item.parent_slot;
+        state.m62.pms[rank] = item.pm;
+        state.m62.bits[rank] = item.bits;
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            state.m62.new_lex[rank] = rank as u16;
+        }
+    }
+
+    let update_u = compiled.needs_u_update() && banks.has_dynamic_pool;
+    let prefix_len = node.size - KBITS;
+    if update_u {
+        fill_static_u_scratch(tree, node.offset, prefix_len, &mut state.u_scratch);
+    }
+
+    state.commit_m62(banks, curr_len);
+    for i in 0..curr_len {
+        let target = usize::from(state.m62.targets[i]);
+        let sub = state.m62.bits[i];
+        write_group_beta::<D::Elem, G>(banks, target, node, beta0, flips_tbl[usize::from(sub)]);
+        if update_u {
+            for b_idx in 0..KBITS {
+                state.u_scratch[prefix_len + b_idx] = (sub >> (KBITS - 1 - b_idx)) & 1;
+            }
+            banks.write_u_slice(target, node.offset, &state.u_scratch[..node.size]);
+        }
+    }
+    true
+}
+
+/// Execute finite-only `Type1` (`(Static^{M-2}, Free^2)`) shortcut identically to canonical SCL.
+pub(crate) fn try_type1_finite<D: SclDialect>(
+    tree: &PolarTree,
+    node: NodeSlice,
+    compiled: CompiledNode,
+    banks: &mut LazyBanks<'_, D::Elem>,
+    state: &mut PathState<D::Pm>,
+) -> bool {
+    run_group_stages::<D, 2, 2, 4>(tree, node, compiled, &FLIPS_TYPE1, banks, state)
+}
+
+/// Execute finite-only `Type2` (`(Static^{M-3}, Free^3)`) shortcut identically to canonical SCL.
+pub(crate) fn try_type2_finite<D: SclDialect>(
+    tree: &PolarTree,
+    node: NodeSlice,
+    compiled: CompiledNode,
+    banks: &mut LazyBanks<'_, D::Elem>,
+    state: &mut PathState<D::Pm>,
+) -> bool {
+    run_group_stages::<D, 4, 3, 8>(tree, node, compiled, &FLIPS_TYPE2, banks, state)
+}
+
+/// Execute finite-only `Type5` (`(Static^{M-4}, Free^4)`) shortcut identically to canonical SCL.
+pub(crate) fn try_type5_finite<D: SclDialect>(
+    tree: &PolarTree,
+    node: NodeSlice,
+    compiled: CompiledNode,
+    banks: &mut LazyBanks<'_, D::Elem>,
+    state: &mut PathState<D::Pm>,
+) -> bool {
+    run_group_stages::<D, 4, 4, 16>(tree, node, compiled, &FLIPS_TYPE5, banks, state)
 }
 
 fn try_rate0<D: SclDialect>(
@@ -517,7 +684,7 @@ fn cas_u64(x: &mut u64, y: &mut u64) {
     *y = a.max(b);
 }
 
-fn extract_top_r<D: SclDialect>(
+pub(crate) fn extract_top_r<D: SclDialect>(
     llrs: &[D::Elem],
     hard_dst: &mut [u8],
     r: usize,
@@ -636,6 +803,32 @@ fn extract_top_r<D: SclDialect>(
     hard_parity
 }
 
+fn omitted_bound<D: SclDialect>(
+    state: &PathState<D::Pm>,
+    k: usize,
+    r: usize,
+    is_spc: bool,
+) -> D::Pm {
+    let mut b_bound = D::ZERO_PM;
+    for (p_idx, &slot) in state.active_slots.iter().enumerate() {
+        let base_pm = state.path_pm[usize::from(slot)];
+        let bound_p = if is_spc {
+            let w_next = state.fast.mags[p_idx * r + k + 1].0;
+            if state.fast.req_parity[p_idx] == 1 {
+                D::add_pm(base_pm, w_next)
+            } else {
+                D::add_pm(base_pm, D::add_pm(state.fast.mags[p_idx * r].0, w_next))
+            }
+        } else {
+            D::add_pm(base_pm, state.fast.mags[p_idx * r + k].0)
+        };
+        if p_idx == 0 || D::lt_pm(bound_p, b_bound) {
+            b_bound = bound_p;
+        }
+    }
+    b_bound
+}
+
 fn is_fast_certified<D: SclDialect>(
     state: &PathState<D::Pm>,
     c_pm: D::Pm,
@@ -654,27 +847,447 @@ fn is_fast_certified<D: SclDialect>(
     if !has_omitted {
         return true;
     }
-    let mut b_bound = D::ZERO_PM;
-    for (p_idx, &slot) in state.active_slots.iter().enumerate() {
-        let base_pm = state.path_pm[usize::from(slot)];
-        let bound_p = if is_spc {
-            let w_next = state.fast.mags[p_idx * r + k + 1].0;
-            if state.fast.req_parity[p_idx] == 1 {
-                D::add_pm(base_pm, w_next)
-            } else {
-                D::add_pm(base_pm, D::add_pm(state.fast.mags[p_idx * r].0, w_next))
-            }
-        } else {
-            D::add_pm(base_pm, state.fast.mags[p_idx * r + k].0)
-        };
-        if p_idx == 0 || D::lt_pm(bound_p, b_bound) {
-            b_bound = bound_p;
-        }
-    }
-    D::lt_pm(c_pm, b_bound)
+    D::lt_pm(c_pm, omitted_bound::<D>(state, k, r, is_spc))
 }
 
-fn search_fast_small<D: SclDialect>(
+#[inline]
+fn cmp_tie_winner(a: &TieWinner, b: &TieWinner, m: usize) -> Ordering {
+    a.parent_lex
+        .cmp(&b.parent_lex)
+        .then_with(|| a.u[..m].cmp(&b.u[..m]))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn consider_tie_candidate(
+    hard_u: &[u8],
+    mags: &[(u32, u32)],
+    is_spc: bool,
+    parent_lex: u16,
+    slot: u16,
+    p_idx: u16,
+    mask: u16,
+    omit_coord: u16,
+    pivot_flipped: bool,
+    rem: usize,
+    winners: &mut [TieWinner; 16],
+    win_len: &mut usize,
+) {
+    let m = hard_u.len();
+    let mut u = [0u8; 64];
+    u[..m].copy_from_slice(hard_u);
+    let mut bits = mask;
+    while bits != 0 {
+        let bit_pos = bits.trailing_zeros() as usize;
+        bits &= bits - 1;
+        let mag_offset = usize::from(is_spc) + bit_pos;
+        let coord = mags[mag_offset].1 as usize;
+        u[coord] ^= 1;
+    }
+    if pivot_flipped {
+        let pivot_coord = mags[0].1 as usize;
+        u[pivot_coord] ^= 1;
+    }
+    if omit_coord != u16::MAX {
+        u[usize::from(omit_coord)] ^= 1;
+    }
+    polar_transform_validated(&mut u[..m]);
+
+    let cand = TieWinner {
+        parent_lex,
+        slot,
+        p_idx,
+        mask,
+        omit_coord,
+        pivot_flipped,
+        u,
+    };
+    if *win_len < rem {
+        let mut pos = *win_len;
+        while pos > 0 && cmp_tie_winner(&cand, &winners[pos - 1], m).is_lt() {
+            winners[pos] = winners[pos - 1];
+            pos -= 1;
+        }
+        winners[pos] = cand;
+        *win_len += 1;
+    } else if cmp_tie_winner(&cand, &winners[rem - 1], m).is_lt() {
+        let mut pos = rem - 1;
+        while pos > 0 && cmp_tie_winner(&cand, &winners[pos - 1], m).is_lt() {
+            winners[pos] = winners[pos - 1];
+            pos -= 1;
+        }
+        winners[pos] = cand;
+    }
+}
+
+/// Bounded exact in-node resolution of boundary ties (`pm == t_pm`) for `Rate1`/`SPC` (`#5`).
+///
+/// Precondition: `t_pm <= b_bound` (no omitted coordinate strictly beats `t_pm`), `m <= 64`,
+/// and `list_size <= 16`. Returns `false` if degeneracy or visit budget exceeds caps so the
+/// caller falls back cleanly to canonical recursion.
+#[allow(clippy::too_many_arguments)]
+fn resolve_ties_small<D: SclDialect>(
+    node_stage: usize,
+    m: usize,
+    k: usize,
+    r: usize,
+    is_spc: bool,
+    t_pm: D::Pm,
+    has_omitted: bool,
+    curr: &[FastCandMask<D::Pm>],
+    banks: &LazyBanks<'_, D::Elem>,
+    state: &mut PathState<D::Pm>,
+) -> Option<usize> {
+    if m > 64 {
+        return None;
+    }
+    let list_size = state.list_size;
+    let active = state.active_slots.len();
+
+    let mut strict_len = 0usize;
+    for &c in curr {
+        if D::lt_pm(c.pm, t_pm) {
+            strict_len += 1;
+        } else {
+            break;
+        }
+    }
+    let rem = list_size - strict_len;
+    debug_assert!(rem >= 1);
+
+    let zero_u = [0u8; 64];
+    let mut winners = [TieWinner {
+        parent_lex: 0,
+        slot: 0,
+        p_idx: 0,
+        mask: 0,
+        omit_coord: u16::MAX,
+        pivot_flipped: false,
+        u: zero_u,
+    }; 16];
+    let mut win_len = 0usize;
+    let mut visits = 0usize;
+
+    // Small stack frame for iterative DFS over `step in 0..k` (zero recursion overhead).
+    #[derive(Clone, Copy)]
+    struct Frame<P> {
+        step: u8,
+        pm: P,
+        mask: u16,
+        pivot_flipped: bool,
+    }
+    let mut stack = [Frame {
+        step: 0,
+        pm: D::ZERO_PM,
+        mask: 0,
+        pivot_flipped: false,
+    }; 32];
+    let mut coords_buf = [(0u32, 0u32); 16];
+    let inc_len = k + usize::from(is_spc);
+
+    for p_idx in 0..active {
+        let slot = state.active_slots[p_idx];
+        let s_idx = usize::from(slot);
+        let parent_lex = state.path_lex_rank[s_idx];
+        let base_pm = state.path_pm[s_idx];
+        if D::lt_pm(t_pm, base_pm) {
+            continue;
+        }
+
+        let req_p = if is_spc {
+            state.fast.req_parity[p_idx]
+        } else {
+            0
+        };
+        let mags_p = &state.fast.mags[p_idx * r..p_idx * r + r];
+        for (dst, &(_, idx)) in coords_buf[..inc_len].iter_mut().zip(&mags_p[..inc_len]) {
+            *dst = (0, idx);
+        }
+        let hard_u = &state.fast.hard_u_buf[p_idx * m..(p_idx + 1) * m];
+        let init_pm = if req_p == 1 {
+            D::add_pm(base_pm, mags_p[0].0)
+        } else {
+            base_pm
+        };
+
+        // 1. Exact enumeration of all candidates inside `0..k` with `pm == t_pm`.
+        if !D::lt_pm(t_pm, init_pm) {
+            let mut sp = 1usize;
+            stack[0] = Frame {
+                step: 0,
+                pm: init_pm,
+                mask: 0,
+                pivot_flipped: req_p == 1,
+            };
+            while sp > 0 {
+                visits += 1;
+                if visits > MAX_TIE_DFS_VISITS {
+                    return None;
+                }
+                sp -= 1;
+                let fr = stack[sp];
+                let step = usize::from(fr.step);
+                if step == k {
+                    if !D::lt_pm(fr.pm, t_pm) && !D::lt_pm(t_pm, fr.pm) {
+                        #[allow(clippy::cast_possible_truncation)]
+                        consider_tie_candidate(
+                            hard_u,
+                            &coords_buf[..inc_len],
+                            is_spc,
+                            parent_lex,
+                            slot,
+                            p_idx as u16,
+                            fr.mask,
+                            u16::MAX,
+                            fr.pivot_flipped,
+                            rem,
+                            &mut winners,
+                            &mut win_len,
+                        );
+                    }
+                    continue;
+                }
+
+                let mag_offset = usize::from(is_spc) + step;
+                let wj = mags_p[mag_offset].0;
+                let delta = if is_spc {
+                    let w0 = mags_p[0].0;
+                    if fr.pivot_flipped {
+                        D::sub_pm(wj, w0)
+                    } else {
+                        D::add_pm(wj, w0)
+                    }
+                } else {
+                    wj
+                };
+                let child_pm = D::add_pm(fr.pm, delta);
+                if !D::lt_pm(t_pm, child_pm) {
+                    if sp >= stack.len() {
+                        return None;
+                    }
+                    stack[sp] = Frame {
+                        step: fr.step + 1,
+                        pm: child_pm,
+                        mask: fr.mask | (1u16 << step),
+                        pivot_flipped: if is_spc { !fr.pivot_flipped } else { false },
+                    };
+                    sp += 1;
+                }
+                if sp >= stack.len() {
+                    return None;
+                }
+                stack[sp] = Frame {
+                    step: fr.step + 1,
+                    pm: fr.pm,
+                    mask: fr.mask,
+                    pivot_flipped: fr.pivot_flipped,
+                };
+                sp += 1;
+            }
+        }
+
+        // 2. Omitted-coordinate boundary ties (`bound_p == t_pm`) for single-flip omitted coords.
+        if has_omitted {
+            let w_next = mags_p[inc_len].0;
+            let bound_p = if is_spc {
+                if req_p == 1 {
+                    D::add_pm(base_pm, w_next)
+                } else {
+                    D::add_pm(base_pm, D::add_pm(mags_p[0].0, w_next))
+                }
+            } else {
+                D::add_pm(base_pm, w_next)
+            };
+            if !D::lt_pm(t_pm, bound_p) && !D::lt_pm(bound_p, t_pm) {
+                let mut inc_mask = 0u64;
+                for &(_, idx) in &mags_p[..inc_len] {
+                    inc_mask |= 1u64 << idx;
+                }
+                let llrs = banks.read_alpha(s_idx, node_stage);
+
+                if !is_spc {
+                    // Require `w_next > 0` so multi-omitted flips strictly exceed `t_pm`.
+                    if !D::lt_pm(D::ZERO_PM, w_next) {
+                        return None;
+                    }
+                    let mut zero_mask = 0u16;
+                    let mut zero_cnt = 0usize;
+                    for (step, mag) in mags_p.iter().enumerate().take(k) {
+                        if !D::lt_pm(D::ZERO_PM, mag.0) {
+                            zero_mask |= 1u16 << step;
+                            zero_cnt += 1;
+                        }
+                    }
+                    if zero_cnt > 4 {
+                        return None;
+                    }
+                    for (j, &v) in llrs.iter().enumerate() {
+                        if (inc_mask & (1u64 << j)) != 0 {
+                            continue;
+                        }
+                        if D::cmp_pm(D::mag(v), w_next).is_eq() {
+                            // Enumerate all subsets of zero-weight included coordinates.
+                            let mut sub = zero_mask;
+                            loop {
+                                visits += 1;
+                                if visits > MAX_TIE_DFS_VISITS {
+                                    return None;
+                                }
+                                #[allow(clippy::cast_possible_truncation)]
+                                consider_tie_candidate(
+                                    hard_u,
+                                    &coords_buf[..inc_len],
+                                    false,
+                                    parent_lex,
+                                    slot,
+                                    p_idx as u16,
+                                    sub,
+                                    j as u16,
+                                    false,
+                                    rem,
+                                    &mut winners,
+                                    &mut win_len,
+                                );
+                                if sub == 0 {
+                                    break;
+                                }
+                                sub = (sub - 1) & zero_mask;
+                            }
+                        }
+                    }
+                } else {
+                    let w0 = mags_p[0].0;
+                    // Require `w0 > 0` so 3-flip / 4-flip sets strictly exceed `t_pm`.
+                    if !D::lt_pm(D::ZERO_PM, w0) {
+                        return None;
+                    }
+                    if req_p == 1 {
+                        // Single omitted flip `F = {j}` with `|llrs[j]| == w_next`.
+                        for (j, &v) in llrs.iter().enumerate() {
+                            if (inc_mask & (1u64 << j)) != 0 {
+                                continue;
+                            }
+                            if D::cmp_pm(D::mag(v), w_next).is_eq() {
+                                visits += 1;
+                                if visits > MAX_TIE_DFS_VISITS {
+                                    return None;
+                                }
+                                #[allow(clippy::cast_possible_truncation)]
+                                consider_tie_candidate(
+                                    hard_u,
+                                    &coords_buf[..inc_len],
+                                    true,
+                                    parent_lex,
+                                    slot,
+                                    p_idx as u16,
+                                    0,
+                                    j as u16,
+                                    false,
+                                    rem,
+                                    &mut winners,
+                                    &mut win_len,
+                                );
+                            }
+                        }
+                    } else {
+                        // Require `w_next > w0` so no omitted-omitted pair `{j1, j2}` ties `t_pm`.
+                        if !D::lt_pm(w0, w_next) {
+                            return None;
+                        }
+                        for (j, &v) in llrs.iter().enumerate() {
+                            if (inc_mask & (1u64 << j)) != 0 {
+                                continue;
+                            }
+                            if D::cmp_pm(D::mag(v), w_next).is_eq() {
+                                for (i, mag) in mags_p.iter().enumerate().take(inc_len) {
+                                    if !D::cmp_pm(mag.0, w0).is_eq() {
+                                        break;
+                                    }
+                                    visits += 1;
+                                    if visits > MAX_TIE_DFS_VISITS {
+                                        return None;
+                                    }
+                                    let (mask, piv) = if i == 0 {
+                                        (0u16, true)
+                                    } else {
+                                        (1u16 << (i - 1), false)
+                                    };
+                                    #[allow(clippy::cast_possible_truncation)]
+                                    consider_tie_candidate(
+                                        hard_u,
+                                        &coords_buf[..inc_len],
+                                        true,
+                                        parent_lex,
+                                        slot,
+                                        p_idx as u16,
+                                        mask,
+                                        j as u16,
+                                        piv,
+                                        rem,
+                                        &mut winners,
+                                        &mut win_len,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if win_len != rem {
+        return None;
+    }
+
+    for (i, &cand) in curr[..strict_len].iter().enumerate() {
+        let p = usize::from(cand.p_idx);
+        let dst = &mut state.fast.beta_buf[i * m..(i + 1) * m];
+        dst.copy_from_slice(&state.fast.hard_u_buf[p * m..(p + 1) * m]);
+        let mut mask = cand.mask;
+        while mask != 0 {
+            let bit_pos = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let mag_offset = usize::from(is_spc) + bit_pos;
+            let coord = state.fast.mags[p * r + mag_offset].1 as usize;
+            dst[coord] ^= 1;
+        }
+        if cand.pivot_flipped {
+            let pivot_coord = state.fast.mags[p * r].1 as usize;
+            dst[pivot_coord] ^= 1;
+        }
+        state.m62.parents[i] = cand.slot;
+        state.m62.pms[i] = cand.pm;
+    }
+    for (idx, w) in winners[..rem].iter().enumerate() {
+        let i = strict_len + idx;
+        let p = usize::from(w.p_idx);
+        let dst = &mut state.fast.beta_buf[i * m..(i + 1) * m];
+        dst.copy_from_slice(&state.fast.hard_u_buf[p * m..(p + 1) * m]);
+        let mut mask = w.mask;
+        while mask != 0 {
+            let bit_pos = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let mag_offset = usize::from(is_spc) + bit_pos;
+            let coord = state.fast.mags[p * r + mag_offset].1 as usize;
+            dst[coord] ^= 1;
+        }
+        if w.pivot_flipped {
+            let pivot_coord = state.fast.mags[p * r].1 as usize;
+            dst[pivot_coord] ^= 1;
+        }
+        if w.omit_coord != u16::MAX {
+            dst[usize::from(w.omit_coord)] ^= 1;
+        }
+        state.m62.parents[i] = w.slot;
+        state.m62.pms[i] = t_pm;
+    }
+    Some(list_size)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn search_fast_small<D: SclDialect>(
+    node_stage: usize,
+    banks: &LazyBanks<'_, D::Elem>,
     state: &mut PathState<D::Pm>,
     m: usize,
     k: usize,
@@ -841,8 +1454,35 @@ fn search_fast_small<D: SclDialect>(
 
     let kept = curr_len;
     let c_pm = curr[kept - 1].pm;
-    if !early_certified && !is_fast_certified::<D>(state, c_pm, m, k, r, is_spc, discard_floor) {
-        return None;
+    if !early_certified {
+        let has_omitted = if is_spc { k + 1 < m } else { k < m };
+        let b_bound = if has_omitted {
+            omitted_bound::<D>(state, k, r, is_spc)
+        } else {
+            D::ZERO_PM
+        };
+        if has_omitted && D::lt_pm(b_bound, c_pm) {
+            return None;
+        }
+        let disc_ok = discard_floor.is_none_or(|floor| D::lt_pm(c_pm, floor));
+        let omit_ok = !has_omitted || D::lt_pm(c_pm, b_bound);
+        if !disc_ok || !omit_ok {
+            if kept == list_size {
+                return resolve_ties_small::<D>(
+                    node_stage,
+                    m,
+                    k,
+                    r,
+                    is_spc,
+                    c_pm,
+                    has_omitted,
+                    &curr[..kept],
+                    banks,
+                    state,
+                );
+            }
+            return None;
+        }
     }
 
     for (i, &cand) in curr[..kept].iter().enumerate() {
@@ -867,7 +1507,7 @@ fn search_fast_small<D: SclDialect>(
     Some(kept)
 }
 
-fn search_fast_large<D: SclDialect>(
+pub(crate) fn search_fast_large<D: SclDialect>(
     state: &mut PathState<D::Pm>,
     m: usize,
     k: usize,
@@ -994,55 +1634,6 @@ fn search_fast_large<D: SclDialect>(
     Some(kept)
 }
 
-fn extract_all_top<D: SclDialect>(
-    node_stage: usize,
-    m: usize,
-    r: usize,
-    spc_parity: Option<u8>,
-    banks: &LazyBanks<'_, D::Elem>,
-    state: &mut PathState<D::Pm>,
-) {
-    if m >= 8 && r <= 5 {
-        let mut src_offs = [0usize; 16];
-        let mut p_start = 0usize;
-        for chunk in state.active_slots.chunks(16) {
-            let cnt = chunk.len();
-            let src_stage = banks.alpha_node_stage(node_stage, chunk, &mut src_offs[..cnt]);
-            D::extract_top_batch(
-                src_stage,
-                &src_offs[..cnt],
-                m,
-                r,
-                &mut state.fast.hard_u_buf[p_start * m..(p_start + cnt) * m],
-                &mut state.fast.req_parity[p_start..p_start + cnt],
-                &mut state.fast.mags[p_start * r..(p_start + cnt) * r],
-            );
-            if let Some(p) = spc_parity {
-                for hp in &mut state.fast.req_parity[p_start..p_start + cnt] {
-                    *hp ^= p;
-                }
-            }
-            p_start += cnt;
-        }
-        return;
-    }
-
-    for (p_idx, &slot) in state.active_slots.iter().enumerate() {
-        let s_idx = usize::from(slot);
-        let llrs = banks.read_alpha(s_idx, node_stage);
-        let hard_dst = &mut state.fast.hard_u_buf[p_idx * m..(p_idx + 1) * m];
-        let mags_dst = &mut state.fast.mags[p_idx * r..(p_idx + 1) * r];
-        let hard_parity = extract_top_r::<D>(
-            llrs,
-            hard_dst,
-            r,
-            &mut state.fast.mag_scratch[..m],
-            mags_dst,
-        );
-        state.fast.req_parity[p_idx] = spc_parity.map_or(0, |p| hard_parity ^ p);
-    }
-}
-
 #[inline]
 fn u_sort_key_le8(u: &[u8]) -> u64 {
     match u.len() {
@@ -1053,69 +1644,15 @@ fn u_sort_key_le8(u: &[u8]) -> u64 {
     }
 }
 
-/// Attempt speculative Fast-SSCL decoding for `Rate1` (`spc_parity == None`) or `SPC` (`Some`).
-pub(crate) fn run_fast_list<D: SclDialect>(
+/// Commit Fast-SSCL survivors produced by `search_fast_small` / `search_fast_large`.
+pub(crate) fn finish_fast_list<D: SclDialect>(
     node: NodeSlice,
-    spc_parity: Option<u8>,
+    kept: usize,
     banks: &mut LazyBanks<'_, D::Elem>,
     state: &mut PathState<D::Pm>,
-) -> bool {
-    let list_size = state.list_size;
+) {
     let active = state.active_slots.len();
     let m = node.size;
-    let is_spc = spc_parity.is_some();
-    let k_full = if is_spc {
-        (list_size - 1).min(m - 1)
-    } else {
-        (list_size - 1).min(m)
-    };
-    let r_full = if is_spc {
-        (list_size + 1).min(m)
-    } else {
-        list_size.min(m)
-    };
-
-    let try_k0 = list_size <= 16 && m >= 8;
-    let k0 = if try_k0 {
-        let min_k = list_size
-            .div_ceil(active)
-            .next_power_of_two()
-            .trailing_zeros() as usize;
-        min_k.max(3).min(k_full)
-    } else {
-        k_full
-    };
-    let r0 = if is_spc {
-        (k0 + 2).min(m)
-    } else {
-        (k0 + 1).min(m)
-    };
-    let use_k0 = try_k0 && k0 < k_full && r0 <= 5;
-
-    let kept = if use_k0 {
-        extract_all_top::<D>(node.stage, m, r0, spc_parity, banks, state);
-        if let Some(k_early) = search_fast_small::<D>(state, m, k0, r0, is_spc) {
-            k_early
-        } else {
-            extract_all_top::<D>(node.stage, m, r_full, spc_parity, banks, state);
-            let Some(k_late) = search_fast_small::<D>(state, m, k_full, r_full, is_spc) else {
-                return false;
-            };
-            k_late
-        }
-    } else {
-        extract_all_top::<D>(node.stage, m, r_full, spc_parity, banks, state);
-        let kept_opt = if list_size <= 16 {
-            search_fast_small::<D>(state, m, k_full, r_full, is_spc)
-        } else {
-            search_fast_large::<D>(state, m, k_full, r_full, is_spc)
-        };
-        let Some(k_res) = kept_opt else {
-            return false;
-        };
-        k_res
-    };
-
     let mut any_multi_child = false;
     for &slot in &state.active_slots {
         state.slot_child_count[usize::from(slot)] = 0;
@@ -1222,5 +1759,29 @@ pub(crate) fn run_fast_list<D: SclDialect>(
             );
         }
     }
-    true
+}
+
+/// Extract top-`r` magnitudes and parities for `m < 8` or `r > MAX_TOP_R` (no SIMD call).
+pub(crate) fn extract_all_top_scalar<D: SclDialect>(
+    node_stage: usize,
+    m: usize,
+    r: usize,
+    spc_parity: Option<u8>,
+    banks: &LazyBanks<'_, D::Elem>,
+    state: &mut PathState<D::Pm>,
+) {
+    for (p_idx, &slot) in state.active_slots.iter().enumerate() {
+        let s_idx = usize::from(slot);
+        let llrs = banks.read_alpha(s_idx, node_stage);
+        let hard_dst = &mut state.fast.hard_u_buf[p_idx * m..(p_idx + 1) * m];
+        let mags_dst = &mut state.fast.mags[p_idx * r..(p_idx + 1) * r];
+        let hard_parity = extract_top_r::<D>(
+            llrs,
+            hard_dst,
+            r,
+            &mut state.fast.mag_scratch[..m],
+            mags_dst,
+        );
+        state.fast.req_parity[p_idx] = spc_parity.map_or(0, |p| hard_parity ^ p);
+    }
 }

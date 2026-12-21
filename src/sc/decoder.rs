@@ -71,15 +71,17 @@ impl<'t> ScDecoder<'t> {
         }
         kind.check_widened_bound(n)?;
         let alpha_len = checked_mul(n, 2)?;
-        let (alpha_i32, alpha_f32) = if kind.is_integer() {
-            (try_vec_filled(alpha_len, 0i32)?, Vec::new())
+        let (alpha_i16, alpha_i32, alpha_f32) = if kind.fits_i16_internal(n) {
+            (try_vec_filled(alpha_len, 0i16)?, Vec::new(), Vec::new())
+        } else if kind.is_integer() {
+            (Vec::new(), try_vec_filled(alpha_len, 0i32)?, Vec::new())
         } else {
-            (Vec::new(), try_vec_filled(alpha_len, 0.0f32)?)
+            (Vec::new(), Vec::new(), try_vec_filled(alpha_len, 0.0f32)?)
         };
         let u_buf = try_vec_filled(n, 0u8)?;
         let x_buf = try_vec_filled(n, 0u8)?;
         Ok(ScWorkspace::new(
-            n, self.rule, kind, alpha_i32, alpha_f32, u_buf, x_buf,
+            n, self.rule, kind, alpha_i16, alpha_i32, alpha_f32, u_buf, x_buf,
         ))
     }
 

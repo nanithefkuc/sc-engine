@@ -485,6 +485,25 @@ impl<E: Copy> LazyBanks<'_, E> {
     }
 
     #[inline]
+    pub(crate) fn write_fast_node_beta_group<const G: usize>(
+        &mut self,
+        slot: usize,
+        node_stage: usize,
+        side: ChildSide,
+        bytes: &[u8],
+        flips: [u8; G],
+    ) {
+        for (j, (dst, &src)) in self
+            .writable_beta_target(slot, node_stage, side)
+            .iter_mut()
+            .zip(bytes)
+            .enumerate()
+        {
+            *dst = src ^ flips[j & (G - 1)];
+        }
+    }
+
+    #[inline]
     pub(crate) fn combine_to_parent(&mut self, slot: usize, stage: usize, side: ChildSide) {
         debug_assert!(stage >= 1 && stage <= self.stages);
         let size = 1usize << stage;
